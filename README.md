@@ -28,7 +28,10 @@ Releases are published from GitHub Actions. Branch builds are prereleases
 (`test-<branch>-<run>`); default-branch builds are tagged
 `nanopi-r2c-arch-<date>-r<run>`. The nightly `check-arch` workflow rebuilds when
 the ALARM rootfs or the vendored `ksmbd-tools` sources change; package
-bumps are committed back to the default branch automatically.
+bumps are committed back to the default branch automatically. In addition,
+`build-image.yml` runs on a monthly schedule on the 1st (00:00 UTC / 08:00
+Asia/Shanghai) and publishes a fresh release even when the rootfs is unchanged,
+so the image never drifts far behind current ALARM packages.
 
 ## Flash
 

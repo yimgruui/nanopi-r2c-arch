@@ -11,6 +11,10 @@ on:
         description: Rootfs tarball MD5 (optional; empty = fetch current)
         type: string
         default: ''
+  schedule:
+    # Rebuild and publish on the 1st of every month, whether or not the ALARM
+    # rootfs changed in the meantime. 00:00 UTC is 08:00 in Asia/Shanghai.
+    - cron: '0 0 1 * *'
 
 permissions:
   contents: write
@@ -275,13 +279,13 @@ jobs:
           compression-level: 0
 
       - name: Attest image provenance
-        if: inputs.should_publish_release
+        if: github.event_name == 'schedule' || github.event.inputs.should_publish_release == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: output/*.img.xz
 
       - name: Publish GitHub Release
-        if: inputs.should_publish_release
+        if: github.event_name == 'schedule' || github.event.inputs.should_publish_release == 'true'
         uses: softprops/action-gh-release@28ab305d0ffa26d60ec4bd614126329e26c7a0ec # v3.0.4
         with:
           tag_name: ${{ steps.release.outputs.tag }}
