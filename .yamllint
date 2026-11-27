@@ -3,9 +3,13 @@ extends: default
 rules:
   line-length:
     max: 160
+    # Long embedded shell/jq lines are unavoidable in workflow files; report
+    # them without failing the lint job.
+    level: warning
     allow-non-breakable-words: true
   document-start: disable
   comments:
     min-spaces-from-content: 1
   truthy:
     allowed-values: ['true', 'false']
+    check-keys: false
