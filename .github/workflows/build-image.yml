@@ -34,6 +34,15 @@ jobs:
       options: --privileged
 
     steps:
+      # The archlinux container has no git, so actions/checkout would fall
+      # back to a tarball without .git; the build then cannot stamp
+      # SOURCE_DATE_EPOCH or the commit it was built from.
+      - name: Install git for checkout
+        run: |
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Sy --noconfirm --needed git
+
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -116,9 +125,16 @@ jobs:
           set -euo pipefail
           # The workspace is owned by the runner user, not by the container root.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # Reproducible timestamps and an identifiable build.
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-          echo "BUILD_GIT_COMMIT=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          # Reproducible timestamps and an identifiable build.  Fail loudly:
+          # an empty SOURCE_DATE_EPOCH breaks the TF-A build.
+          epoch=$(git log -1 --format=%ct)
+          commit=$(git rev-parse --short=12 HEAD)
+          [ -n "$epoch" ] && [ -n "$commit" ] || {
+            echo "::error::cannot read git metadata; checkout did not produce .git"
+            exit 1
+          }
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
+          echo "BUILD_GIT_COMMIT=$commit" >> "$GITHUB_ENV"
           cat /etc/os-release | sed -n 's/^\(PRETTY_NAME\)=\(.*\)/\1: \2/p'
           pacman --version | head -n1
 
