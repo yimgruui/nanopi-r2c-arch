@@ -114,8 +114,24 @@ build_uboot() {
     echo "    -> Building U-Boot..."
     rm -rf "$UBOOT_BUILD_DIR"
     make -C "$UBOOT_DIR" O="$UBOOT_BUILD_DIR" nanopi-r2c-rk3328_defconfig >/dev/null
-    make -C "$UBOOT_DIR" O="$UBOOT_BUILD_DIR" -j"$BUILD_JOBS" \
-        CROSS_COMPILE=aarch64-linux-gnu- BL31="$TFA_BL31"
+
+    # OpenSSL 4 removed the ENGINE API symbols but still declares them, so the
+    # host tools (mkimage, fit_info) fail to link with undefined references.
+    # openssl/engine.h provides linker stubs when OPENSSL_ENGINE_STUBS is
+    # defined; U-Boot does not request it.  The engine is never used here.
+    local -a make_args=(
+        -C "$UBOOT_DIR"
+        O="$UBOOT_BUILD_DIR"
+        -j"$BUILD_JOBS"
+        CROSS_COMPILE=aarch64-linux-gnu-
+        "BL31=$TFA_BL31"
+    )
+    if [ -f /usr/include/openssl/engine.h ] &&
+        grep -q OPENSSL_ENGINE_STUBS /usr/include/openssl/engine.h; then
+        make_args+=("HOSTCFLAGS=${HOSTCFLAGS:-} -DOPENSSL_ENGINE_STUBS")
+    fi
+
+    make "${make_args[@]}"
 
     if [ ! -f "$UBOOT_ROCKCHIP_BIN" ]; then
         echo "Error: U-Boot did not produce $UBOOT_ROCKCHIP_BIN" >&2
