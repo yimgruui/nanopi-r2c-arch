@@ -1,0 +1,130 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# NanoPi R2 series PWM fan control.
+#
+# The board exposes the fan on one of the RK3328 PWM controllers (PWM2,
+# /pwm@ff1b0020, in the mainline device tree). Which sysfs pwmchip that is
+# depends on probe order, so resolve it from the device tree instead of
+# assuming pwmchip0.
+#
+# Duty-cycle percentages are inverted on this board: a lower duty cycle spins
+# the fan faster, 999999 parks it. The curve is deliberately conservative so
+# the fan only becomes audible above ~55 C.
+
+set -u
+
+PERIOD=1000000
+DUTY_OFF=999999
+DUTY_KICKSTART=100000
+INTERVAL_MS=2500
+CPU_TEMP=/sys/class/thermal/thermal_zone0/temp
+
+# Strictly-greater-than thresholds and the duty cycle used above each one.
+TEMP_THRESHOLDS=(75000 63000 58000 55000 54000 52000 51000)
+DUTIES=(100000 300000 500000 700000 800000 900000 950000)
+
+log() {
+    printf 'fan-monitor: %s\n' "$*" >&2
+}
+
+find_chip() {
+    local dir node status
+
+    for dir in /sys/class/pwm/pwmchip*; do
+        [ -d "$dir" ] || continue
+
+        node="$(readlink -f "$dir/device/of_node" 2>/dev/null || true)"
+        [ -n "$node" ] && [ -d "$node" ] || continue
+
+        [ -f "$node/status" ] || continue
+        status="$(tr -d '\0' < "$node/status")"
+        [ "$status" = "okay" ] || continue
+
+        printf '%s' "${dir##*pwmchip}"
+        return 0
+    done
+
+    return 1
+}
+
+read_temp() {
+    local raw
+
+    raw="$(cat "$CPU_TEMP" 2>/dev/null)" || return 1
+    raw="${raw//[!0-9]/}"
+    [ -n "$raw" ] || return 1
+
+    printf '%s' "$raw"
+}
+
+if ! chip="$(find_chip)"; then
+    log "no enabled PWM controller in the device tree; fan control skipped"
+    exit 0
+fi
+
+chipdir="/sys/class/pwm/pwmchip${chip}"
+pwm="${chipdir}/pwm0"
+
+if [ ! -d "$pwm" ]; then
+    # A stale export from a previous run can make this fail; that is fine as
+    # long as the channel shows up.
+    echo 0 > "${chipdir}/export" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        [ -d "$pwm" ] && break
+        sleep 0.1
+    done
+fi
+
+[ -d "$pwm" ] || { log "PWM channel 0 did not appear under ${chipdir}"; exit 1; }
+
+if [ -n "${FAN_MONITOR_POLARITY:-}" ]; then
+    echo "$FAN_MONITOR_POLARITY" > "${pwm}/polarity" 2>/dev/null \
+        || { log "cannot set polarity to ${FAN_MONITOR_POLARITY}"; exit 1; }
+fi
+
+echo "$PERIOD" > "${pwm}/period" || { log "cannot set period"; exit 1; }
+echo 1 > "${pwm}/enable" || { log "cannot enable PWM"; exit 1; }
+echo "$DUTY_OFF" > "${pwm}/duty_cycle" || { log "cannot set duty cycle"; exit 1; }
+
+current="$DUTY_OFF"
+
+cleanup() {
+    echo "$DUTY_OFF" > "${pwm}/duty_cycle" 2>/dev/null || true
+    exit 0
+}
+trap cleanup INT TERM QUIT HUP
+
+log "controlling fan on pwmchip${chip} channel 0"
+
+while :; do
+    if ! temp="$(read_temp)"; then
+        log "cannot read ${CPU_TEMP}; retrying"
+        sleep $((INTERVAL_MS / 1000))
+        continue
+    fi
+
+    duty="$DUTY_OFF"
+    for i in "${!TEMP_THRESHOLDS[@]}"; do
+        if [ "$temp" -gt "${TEMP_THRESHOLDS[$i]}" ]; then
+            duty="${DUTIES[$i]}"
+            break
+        fi
+    done
+
+    # Kick the fan before slowing it down: the tachometer needs a moment to
+    # start from a standstill.
+    if [ "$current" = "$DUTY_OFF" ] && [ "$duty" != "$DUTY_OFF" ]; then
+        echo "$DUTY_KICKSTART" > "${pwm}/duty_cycle" 2>/dev/null || true
+        sleep 0.05
+    fi
+
+    if [ "$duty" != "$current" ]; then
+        if ! echo "$duty" > "${pwm}/duty_cycle" 2>/dev/null; then
+            log "cannot write duty cycle ${duty}"
+        fi
+        current="$duty"
+    fi
+
+    sleep "$(printf '%d.%03d' $((INTERVAL_MS / 1000)) $((INTERVAL_MS % 1000)))"
+done

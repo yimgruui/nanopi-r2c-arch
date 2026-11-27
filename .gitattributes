@@ -1,0 +1,8 @@
+# Keep shell scripts, workflows and configs byte-identical on every platform.
+# Scripts are executed on Linux (build host, chroot and the R2C itself), so LF
+# everywhere; CRLF would break shebangs and make /proc-style parsing fail.
+* text=auto eol=lf
+*.patch text eol=lf
+*.gpg binary
+*.img binary
+*.xz binary

@@ -32,11 +32,16 @@ bumps are committed back to the default branch automatically.
 
 ## Flash
 
-Verify the compressed image:
+Verify the compressed image and, for builds published from CI, its
+provenance attestation:
 
 ```bash
 sha256sum -c SHA256SUMS
+gh attestation verify IMAGE.img.xz --repo <owner>/<repo>
 ```
+
+`SHA256SUMS` is generated from inside the release directory, so it can be
+checked as-is after downloading it next to the `.img.xz` files.
 
 Flash one explicit image file:
 
@@ -52,11 +57,25 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
 - The root partition and filesystem grow to fill the card on the first boot
   (`parted` + online `resize2fs`).
 - Credentials come from the Arch Linux ARM rootfs: `root`/`root` and
-  `alarm`/`alarm`. **Change both immediately** (`passwd`, `passwd alarm`).
-- `alarm` is in `wheel` and `%wheel` is enabled in sudoers, so `sudo` works
-  out of the box.
-- `sshd` is enabled by the ALARM rootfs; do not expose the WAN port before
-  changing the passwords.
+  `alarm`/`alarm`. First boot must use the serial console (`ttyS2`,
+  `1500000` baud): SSH is key-only by default, so no password login works until
+  you add a public key. **Change both passwords immediately** (`passwd`,
+  `passwd alarm`) — they are still what `sudo` asks for.
+- `alarm` is in `wheel` and `%wheel` is enabled in sudoers (password required;
+  there is no `NOPASSWD` rule), so `sudo` works out of the box.
+- `sshd` is enabled, but the image ships
+  `/etc/ssh/sshd_config.d/10-nanopi-r2c.conf`: root may only log in with a key
+  (`PermitRootLogin prohibit-password`) and password authentication is off.
+  Install your public key in `/root/.ssh/authorized_keys` (or the `alarm`
+  account's) over the serial console, or by mounting the SD card on another
+  machine (`mkdir -p /mnt/root/.ssh` and write `authorized_keys`, mode 0600)
+  before relying on SSH. Build with
+  `IMAGE_SSH_PASSWORD_AUTH=yes` to keep password logins — only do that on a
+  trusted LAN.
+- Timezone defaults to `Asia/Shanghai` and the locale to `en_US.UTF-8`; both
+  are build-time settings (`IMAGE_TIMEZONE`, `IMAGE_LOCALE`).
+- The exact build is recorded in `/etc/nanopi-r2c-image-release` (kernel,
+  variant, rootfs MD5, build time, source commit) and summarised in `/etc/motd`.
 
 ## What the image configures
 
@@ -66,15 +85,20 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
   driver: `rk_gmac-dwmac` (WAN) and `r8152` (LAN).
 - zram swap: lz4, half of RAM, `vm.swappiness=100` (`zram-generator`).
 - GPIO LEDs: `nanopi-r2s:green:lan` / `:wan` mapped to the detected interfaces.
+- No NAT, firewall, PPPoE or DNS-forwarding configuration is shipped: this is
+  an appliance base image, not router firmware. `nftables` is available if you
+  want to add rules yourself.
 
 ### Removable storage
 
 - A small udev + systemd automounter (`usb-mount@.service`) mounts USB block
   devices on hot-plug. There is no setuid helper and no userspace daemon.
 - It requires neither a specific filesystem nor a label: the type comes from
-  `blkid`, and the mountpoint is `/media/<label>`, falling back to
-  `/media/<uuid>` and then `/media/usb-<kernel-name>`. Volumes that would share
-  a mountpoint get a numeric suffix instead of overwriting each other.
+  `blkid`, and the mountpoint is `/run/media/<label>`, falling back to
+  `/run/media/<uuid>` and then `/run/media/usb-<kernel-name>`. `/run/media` is
+  a tmpfs, so stale directories never survive a reboot; volumes that would
+  still share a mountpoint get a logged numeric suffix (`<name>-2`, ...)
+  instead of overwriting each other.
 - FAT/exFAT/NTFS are mounted with `uid=1000,gid=1000,umask=0022` so the
   appliance user owns the files; exFAT is preened when its dirty bit is set and
   vfat is checked with `fsck.vfat` before mounting. Every mount uses
@@ -137,7 +161,11 @@ exposing the share beyond a trusted LAN.
   the image small. `iptables` stays because `iproute2` links `libxtables`;
   `nftables` is the firewall tool.
 - Fan control follows a 51–75 °C PWM curve on the controller the device tree
-  enables (PWM2 on the R2C); the `pwmchip` index is resolved at runtime.
+  enables (PWM2 on the R2C); the `pwmchip` index is resolved at runtime. It is
+  a small shell daemon (`/usr/local/bin/fan-monitor`) started by
+  `fan-monitor.service`, so it is reviewable and needs no cross-compiler at
+  image-build time. The curve is calibrated for the usual inverted-polarity fan;
+  `FAN_MONITOR_POLARITY` only overrides the sysfs polarity value.
 
 ## Build
 
@@ -157,6 +185,10 @@ gh workflow run build-image.yml --ref my-branch -f should_publish_release=true
 
 Required repository secret: `R2C_KERNEL_KEY_FPR` (fingerprint of the minimal
 kernel repo signing key). Optional variable: `R2C_KERNEL_REPO_URL`.
+
+Image settings can be overridden through the environment, e.g.
+`IMAGE_TIMEZONE=Europe/Berlin IMAGE_LOCALE=de_DE.UTF-8
+IMAGE_SSH_PASSWORD_AUTH=no sudo -E ./build-image.sh`.
 
 A local build is still possible on an Arch Linux host:
 
@@ -186,6 +218,11 @@ The builder refuses to produce an image when something boot-critical is wrong:
   editor and nano is gone.
 - The assembled image has a valid MBR, a byte-identical U-Boot payload,
   `/boot/boot.scr` and `rk3328-nanopi-r2c.dtb`.
+- The generated `SHA256SUMS` verifies from a clean working directory and every
+  `.img.xz` passes `xz -t` (both re-checked by CI before upload).
+
+A `Lint` workflow additionally runs `bash -n`, `shellcheck`, `yamllint` and a
+YAML parse over the workflows on every push and pull request.
 
 ## Troubleshooting
 
@@ -207,18 +244,18 @@ scripts/
   rootfs.sh               # rootfs download, network, zram, boot files
   tuning.sh               # mirrors, upgrade, USB automounter, zsh, pruning
   check-updates.py        # nightly AUR/upstream version check
-  fan-control.sh          # fan-monitor cross-build and install
+  fan-control.sh          # fan-monitor install
   postprocess.sh          # inspect, shrink, checksums
-  templates/              # boot.cmd, systemd units and helper scripts
+  templates/              # boot.cmd, fan-monitor daemon, systemd units
 packaging/
   ksmbd-tools/            # pinned PKGBUILD (AUR, aarch64)
 vendor/
   alarmsigning.gpg        # ALARM rootfs signing key
   u-boot-release.gpg      # U-Boot release tag key
-  fan-monitor/            # vendored fan control daemon
 .github/workflows/
   build-image.yml         # manual build + release
   check-arch.yml          # nightly rootfs + AUR check, bump and build trigger
+  lint.yml                # shellcheck, bash -n, yamllint, YAML parse
 ```
 
 ## AI disclosure

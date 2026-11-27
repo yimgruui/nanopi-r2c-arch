@@ -6,19 +6,22 @@ test -n "${devnum}"          || setenv devnum 0
 test -n "${prefix}"          || setenv prefix /boot/
 
 setenv fdtfile    rockchip/rk3328-nanopi-r2c.dtb
-setenv rootdev    /dev/mmcblk0p1
 setenv rootfstype  ext4
 
 setenv consoleargs "console=ttyS2,1500000 earlycon=uart8250,mmio32,0xff130000"
-if test "${devtype}" = "mmc"; then
-    part uuid mmc ${devnum}:${distro_bootpart} partuuid
-fi
-if test -n "${partuuid}"; then
+
+# Prefer PARTUUID: it identifies the partition regardless of whether the image
+# was booted from SD (mmcblk) or a USB card reader (sd*). If the platform
+# cannot resolve it, fall back only for mmc — never boot the wrong device.
+if part uuid ${devtype} ${devnum}:${distro_bootpart} partuuid; then
     setenv rootarg "root=PARTUUID=${partuuid}"
+elif test "${devtype}" = "mmc"; then
+    setenv rootarg "root=/dev/mmcblk0p1"
 else
-    setenv rootarg "root=${rootdev}"
+    echo "FATAL: cannot resolve PARTUUID for ${devtype} ${devnum}:${distro_bootpart}"
+    exit 1
 fi
-setenv bootargs "${rootarg} rootwait rootfstype=${rootfstype} rw ${consoleargs} loglevel=7 ubootpart=${partuuid}"
+setenv bootargs "${rootarg} rootwait rootfstype=${rootfstype} rw ${consoleargs} loglevel=5 ubootpart=${partuuid}"
 
 load ${devtype} ${devnum}:${distro_bootpart} ${ramdisk_addr_r} ${prefix}initramfs-linux.img || exit 1
 setenv ramdisk_size ${filesize}

@@ -1,0 +1,14 @@
+[Unit]
+Description=PWM fan speed control
+After=local-fs.target
+ConditionPathExists=/sys/class/thermal/thermal_zone0/temp
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/fan-monitor
+Restart=on-failure
+RestartSec=10s
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

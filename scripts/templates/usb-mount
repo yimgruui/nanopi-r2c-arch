@@ -9,8 +9,9 @@
 #   - the type comes from blkid, so exFAT, vfat, ext4, NTFS, btrfs, XFS, ...
 #     all take the same path (support ultimately depends on the kernel and on
 #     FUSE helpers such as ntfs-3g);
-#   - the mountpoint is /media/<label>, falling back to /media/<uuid> and then
-#     to /media/usb-<kernel-name> when the volume has no label;
+#   - the mountpoint is /run/media/<label>, falling back to /run/media/<uuid>
+#     and then to /run/media/usb-<kernel-name> when the volume has no label;
+#     /run is a tmpfs, so mountpoints cannot survive a reboot;
 #   - FAT/exFAT/NTFS get uid/gid/umask so the appliance user can write to the
 #     disk; POSIX filesystems keep their on-disk ownership;
 #   - exFAT and vfat are preened with fsck when needed, because neither has a
@@ -26,7 +27,7 @@ CONFIG=/etc/usb-mount.conf
 # shellcheck disable=SC1090
 [ -r "$CONFIG" ] && . "$CONFIG"
 
-MOUNT_ROOT="${MOUNT_ROOT:-/media}"
+MOUNT_ROOT="${MOUNT_ROOT:-/run/media}"
 OWNER_UID="${OWNER_UID:-1000}"
 OWNER_GID="${OWNER_GID:-1000}"
 BASE_OPTIONS="${BASE_OPTIONS:-nosuid,nodev,noexec,noatime}"
@@ -155,22 +156,22 @@ add_device() {
     [ -n "$base" ] || base="usb-$name"
 
     # Reuse an empty directory, but never mount over data left on the
-    # mountpoint by a previous (non-lazy) unmount.
+    # mountpoint by an interrupted session. Log every fallback so a silent
+    # "-2" mountpoint is never a mystery.
+    mkdir -p "$MOUNT_ROOT" || die "cannot create $MOUNT_ROOT"
     mp="$MOUNT_ROOT/$base"
     i=2
     while :; do
         if mountpoint -q "$mp" 2>/dev/null; then
-            mp="$MOUNT_ROOT/$base-$i"
-            i=$((i + 1))
-            continue
-        fi
-        if [ -d "$mp" ] &&
+            log "$mp is already a mountpoint; trying $base-$i"
+        elif [ -d "$mp" ] &&
             [ -n "$(find "$mp" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
-            mp="$MOUNT_ROOT/$base-$i"
-            i=$((i + 1))
-            continue
+            log "$mp still holds data from an earlier mount; trying $base-$i"
+        else
+            break
         fi
-        break
+        mp="$MOUNT_ROOT/$base-$i"
+        i=$((i + 1))
     done
 
     rm -f "$STATE_DIR/$name"

@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -22,12 +23,30 @@ KSMBD_TARBALL = "https://github.com/cifsd-team/ksmbd-tools/archive/refs/tags/{ve
 AUR_RPC = "https://aur.archlinux.org/rpc/v5/info?arg[]=ksmbd-tools"
 
 TIMEOUT = 120
+ATTEMPTS = 3
 
 
-def fetch(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "nanopi-r2c-update-check"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-        return response.read()
+def fetch(url, attempts=ATTEMPTS):
+    """Fetch a URL, retrying transient failures instead of hiding them."""
+    last_error = None
+    for attempt in range(1, attempts + 1):
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "nanopi-r2c-update-check"}
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                return response.read()
+        except Exception as error:  # network, HTTP status, timeout, ...
+            last_error = error
+            if attempt < attempts:
+                delay = 5 * attempt
+                print(
+                    f"warning: {url} failed (attempt {attempt}/{attempts}): "
+                    f"{error}; retrying in {delay}s",
+                    file=sys.stderr,
+                )
+                time.sleep(delay)
+    raise RuntimeError(f"could not fetch {url}: {last_error}")
 
 
 def sha256(data):
@@ -63,13 +82,30 @@ def replace_sums(text, digest):
 
 
 def version_gt(candidate, current):
-    """True when candidate is strictly newer than current (dpkg vercmp)."""
+    """True when candidate is strictly newer than current.
+
+    Use pacman's vercmp when available (the CI runner is Ubuntu, where dpkg is
+    available instead).  Never guess: an inconclusive comparison is an error,
+    because a wrong answer silently freezes the vendored package.
+    """
     try:
-        return subprocess.run(
-            ["dpkg", "--compare-versions", candidate, "gt", current]
-        ).returncode == 0
+        result = subprocess.run(
+            ["vercmp", candidate, current], capture_output=True, text=True, check=False
+        )
     except FileNotFoundError:
-        return candidate != current
+        result = None
+    if result is not None and result.returncode == 0:
+        return result.stdout.strip() == "1"
+
+    try:
+        result = subprocess.run(
+            ["dpkg", "--compare-versions", candidate, "gt", current], check=False
+        )
+    except FileNotFoundError:
+        raise RuntimeError("neither vercmp nor dpkg is available for version comparison")
+    if result.returncode not in (0, 1):
+        raise RuntimeError(f"dpkg could not compare {candidate} and {current}")
+    return result.returncode == 0
 
 
 def check_ksmbd(changes):
@@ -103,12 +139,14 @@ def check_ksmbd(changes):
 
 def main():
     changes = []
+    failures = []
 
     for check in (check_ksmbd,):
         try:
             check(changes)
-        except Exception as error:  # keep the other package check running
-            print(f"warning: {check.__name__} failed: {error}", file=sys.stderr)
+        except Exception as error:
+            failures.append(f"{check.__name__}: {error}")
+            print(f"error: {check.__name__} failed: {error}", file=sys.stderr)
 
     changed = "true" if changes else "false"
     summary = "; ".join(changes) if changes else "packages up to date"
@@ -120,6 +158,16 @@ def main():
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"changed={changed}\n")
             handle.write(f"summary={summary}\n")
+
+    # A persistent AUR/release outage must be visible: the nightly workflow
+    # used to stay green forever while the vendored package silently went
+    # stale. Set ALLOW_UPDATE_CHECK_FAILURE=1 only for genuinely best-effort
+    # local runs.
+    if failures and os.environ.get("ALLOW_UPDATE_CHECK_FAILURE") != "1":
+        for failure in failures:
+            print(f"::error::update check failed: {failure}", file=sys.stderr)
+        print("::error::refusing to report success after a failed update check", file=sys.stderr)
+        return 1
 
     return 0
 

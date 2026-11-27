@@ -14,6 +14,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: build-image
@@ -33,9 +35,20 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+
+      - name: Build environment
+        run: |
+          set -euo pipefail
+          # The workspace is owned by the runner user, not by the container root.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Reproducible timestamps and an identifiable build.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "BUILD_GIT_COMMIT=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          cat /etc/os-release | sed -n 's/^\(PRETTY_NAME\)=\(.*\)/\1: \2/p'
+          pacman --version | head -n1
 
       - id: arch_md5
         run: |
@@ -54,7 +67,7 @@ jobs:
 
       - name: Cache U-Boot tree
         id: cache_uboot
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             cache/u-boot
@@ -63,7 +76,7 @@ jobs:
 
       - name: Cache TF-A tree
         id: cache_tfa
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             cache/arm-trusted-firmware
@@ -72,14 +85,14 @@ jobs:
 
       - name: Cache rootfs tarball
         id: cache_rootfs
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: cache/rootfs
           key: arch-rootfs-${{ steps.arch_md5.outputs.value }}
 
       - name: Cache AUR packages
         id: cache_aur
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: cache/aur-packages
           key: aur-${{ hashFiles('packaging/**/PKGBUILD') }}
@@ -103,6 +116,11 @@ jobs:
           mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null || true
           /usr/lib/systemd/systemd-binfmt
           test -f /proc/sys/fs/binfmt_misc/qemu-aarch64
+
+          # Record the exact toolchain/container state next to the image so a
+          # release can be audited (or rebuilt) later.
+          mkdir -p output
+          { pacman -Q; echo; uname -a; } | sort > output/toolchain-packages.txt
 
       - name: Build stock image
         run: |
@@ -140,14 +158,21 @@ jobs:
           R2C_KERNEL_KEY_FPR: ${{ secrets.R2C_KERNEL_KEY_FPR }}
 
       - name: Minimal-kernel result
+        id: minimal_result
         if: always()
         run: |
           if [ "${{ steps.minimal.outcome }}" != "success" ]; then
-            echo "::warning::minimal-kernel image failed; publishing the stock image only"
+            echo "::error::minimal-kernel image failed; publishing the stock image only"
+            echo "minimal_built=false" >> "$GITHUB_OUTPUT"
+            echo "### :warning: minimal-kernel image failed" >> "$GITHUB_STEP_SUMMARY"
+            echo "The stock image was built and is published; the minimal-kernel" >> "$GITHUB_STEP_SUMMARY"
+            echo "variant is missing from this release." >> "$GITHUB_STEP_SUMMARY"
             # A failed build can leave a raw image behind; never publish it.
             rm -f output/nanopi-r2c-arch-minimal-kernel-*.img \
               output/nanopi-r2c-arch-minimal-kernel-*.img.xz \
               output/SOURCE_INFO_R2C_KERNEL.txt
+          else
+            echo "minimal_built=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: List images
@@ -199,7 +224,7 @@ jobs:
               exit 1
             fi
           done < output/IMAGES
-          (cd output && sha256sum *.img.xz) > output/SHA256SUMS
+          xz -t output/*.img.xz
 
       - name: Stage release legal files
         run: |
@@ -212,22 +237,36 @@ jobs:
             echo "::warning::no minimal-kernel image built; release lacks SOURCE_INFO_R2C_KERNEL.txt"
           fi
 
+      - name: Generate release checksums
+        run: |
+          set -euo pipefail
+          # Bare filenames, so `sha256sum -c SHA256SUMS` works after download.
+          (cd output && sha256sum *.img.xz LICENSE NOTICE *.txt > SHA256SUMS)
+          (cd output && sha256sum -c SHA256SUMS)
+
       - name: Upload build artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.release.outputs.base }}
           path: |
             output/*.img.xz
             output/SHA256SUMS
+            output/toolchain-packages.txt
             output/LICENSE*
             output/NOTICE
             output/SOURCE_*
           if-no-files-found: error
           compression-level: 0
 
+      - name: Attest image provenance
+        if: inputs.should_publish_release
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: output/*.img.xz
+
       - name: Publish GitHub Release
         if: inputs.should_publish_release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@28ab305d0ffa26d60ec4bd614126329e26c7a0ec # v3.0.4
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           name: ${{ steps.release.outputs.title }}
@@ -238,7 +277,7 @@ jobs:
             **Highlights**
 
             - Generic USB automounter: any filesystem, any label, with no
-              udevil or setuid helper. Volumes mount at `/media/<label>`
+              udevil or setuid helper. Volumes mount at `/run/media/<label>`
               (UUID/kernel-name fallback), owned by `alarm`, with
               `nosuid,nodev,noexec,noatime`; exFAT/vfat are fsck-preened and
               unplugging detaches the mount safely.
@@ -253,13 +292,22 @@ jobs:
               `qbittorrent-nox`).
             - `udevil`/`devmon` are no longer installed or used.
 
+            **First boot:** log in as `root`/`root` or `alarm`/`alarm` on the
+            serial console (`ttyS2`, 1500000 baud) or over SSH. SSH accepts
+            keys only by default (build with `IMAGE_SSH_PASSWORD_AUTH=yes` to
+            allow passwords), and `sudo` asks for the user's password. Change
+            both default passwords before exposing the device to an untrusted
+            network.
+
             **Filesystem support** follows the kernel: the stock image covers
             ext4, vfat, exFAT, NTFS3, btrfs, XFS, ...; the minimal image ships
             the common disk formats NTFS3, btrfs, XFS and F2FS (HFS+/ISO9660/
             UDF/SquashFS are omitted to keep the kernel package small). Other
             types need their kernel module or FUSE helper.
 
-            **Verify:** `sha256sum -c SHA256SUMS`
+            ${{ steps.minimal_result.outputs.minimal_built == 'false' && '> **Note:** the minimal-kernel variant failed to build in this run; only the stock image is attached. See the workflow run summary.' || '' }}
+
+            **Verify:** `sha256sum -c SHA256SUMS` (and `gh attestation verify IMAGE.img.xz --repo ${{ github.repository }}`)
 
             - `nanopi-r2c-arch-*.img.xz`: stock Arch Linux ARM `linux-aarch64`
             
@@ -273,10 +321,11 @@ jobs:
 
             Arch Linux ARM rootfs MD5: `${{ steps.arch_md5.outputs.value }}`
 
-            **Included:** LICENSE, LICENSE_GPL-2.0-or-later.txt, NOTICE, LICENSE_TFA.txt, SOURCE_INFO_TFA.txt, SOURCE_OFFER_U_BOOT.txt
+            **Included:** LICENSE, LICENSE_GPL-2.0-or-later.txt, NOTICE, LICENSE_TFA.txt, SOURCE_INFO_TFA.txt, SOURCE_OFFER_U_BOOT.txt, toolchain-packages.txt, workflow run #${{ github.run_number }} (commit `${{ github.sha }}`)
           files: |
             output/*.img.xz
             output/SHA256SUMS
+            output/toolchain-packages.txt
             output/LICENSE*
             output/NOTICE
             output/SOURCE_*

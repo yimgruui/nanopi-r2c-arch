@@ -6,6 +6,9 @@ R2C_KERNEL_REPO_URL="${R2C_KERNEL_REPO_URL:-https://yimgruui.github.io/nanopi-r2
 R2C_KERNEL_KEY_URL="${R2C_KERNEL_KEY_URL:-${R2C_KERNEL_REPO_URL}/nanopi-r2c-kernel-arch.pub}"
 R2C_KERNEL_KEY_FPR="${R2C_KERNEL_KEY_FPR:-}"
 R2C_KERNEL_PKGVER="${R2C_KERNEL_PKGVER:-}"
+# GitHub repository that publishes the matching source tarball. Override for
+# forks; keep it in sync with the pacman repo above.
+R2C_KERNEL_REPO_WEB="${R2C_KERNEL_REPO_WEB:-https://github.com/yimgruui/nanopi-r2c-kernel-arch}"
 
 trust_r2c_kernel_key() {
     local key="/tmp/nanopi-r2c-kernel-arch.pub"
@@ -121,13 +124,22 @@ verify_minimal_kernel() {
 }
 
 write_minimal_kernel_source_info() {
-    local package version tag source_archive repo
+    local package version tag source_archive repo source_url
 
     package="$(run_arch_chroot pacman -Q linux-nanopi-r2c-minimal)"
     version="${package#linux-nanopi-r2c-minimal }"
     tag="linux-nanopi-r2c-minimal-${version}"
-    source_archive="${tag}-source.tar.zst"
-    repo="https://github.com/yimgruui/nanopi-r2c-kernel-arch"
+    # makepkg --allsource produces <tag>.src.tar.gz (build-kernel.yml uploads
+    # *.src.tar.gz); the old "-source.tar.zst" suffix never existed.
+    source_archive="${tag}.src.tar.gz"
+    repo="${R2C_KERNEL_REPO_WEB}"
+    source_url="${repo}/releases/download/${tag}/${source_archive}"
+
+    if command -v curl >/dev/null 2>&1 &&
+        ! curl -fsIL --max-time 30 "$source_url" >/dev/null 2>&1; then
+        echo "    Warning: kernel source asset is not reachable: $source_url" >&2
+        echo "             (the release may still be uploading; check the URL)" >&2
+    fi
 
     cat > "$OUTPUT_DIR/SOURCE_INFO_R2C_KERNEL.txt" <<EOF
 NanoPi R2C minimal kernel source — nanopi-r2c-arch images
@@ -142,9 +154,10 @@ The package is distributed by the nanopi-r2c-kernel-arch pacman repository:
 Corresponding source is published with the matching kernel package release:
 
   ${repo}/releases/tag/${tag}
-  ${repo}/releases/download/${tag}/${source_archive}
+  ${source_url}
 
-That release also includes the merged kernel config and source information.
+That release also includes the merged kernel config (config.merged), the
+repository public key and SHA256SUMS signed by the package key.
 EOF
 }
 

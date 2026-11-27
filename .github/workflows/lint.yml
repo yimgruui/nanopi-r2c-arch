@@ -1,0 +1,70 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shell-and-yaml:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml yamllint
+
+      - name: bash -n
+        run: |
+          set -euo pipefail
+          find . -path ./.git -prune -o -type f -print |
+            while IFS= read -r file; do
+              head -n1 "$file" 2>/dev/null | grep -qE '^#!.*(ba)?sh' || continue
+              bash -n "$file"
+            done
+
+      - name: shellcheck
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(
+            find . -path ./.git -prune -o -type f -print |
+              while IFS= read -r file; do
+                head -n1 "$file" 2>/dev/null | grep -qE '^#!.*(ba)?sh' || continue
+                printf '%s\n' "$file"
+              done
+          )
+          shellcheck --severity=warning --external-sources "${files[@]}"
+
+      - name: YAML
+        run: |
+          set -euo pipefail
+          yamllint -c .yamllint .
+          python3 - <<'PY'
+          import glob
+          import yaml
+          for path in glob.glob(".github/workflows/*.yml"):
+              with open(path, encoding="utf-8") as handle:
+                  yaml.safe_load(handle)
+              print(f"{path}: ok")
+          PY
+
+      - name: Python
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/check-updates.py

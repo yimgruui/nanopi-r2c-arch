@@ -28,7 +28,7 @@ jobs:
 
     steps:
       - name: Checkout default branch
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
 
@@ -42,7 +42,7 @@ jobs:
           echo "Current ALARM rootfs MD5: $current"
 
       - name: Restore last seen rootfs MD5
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: arch-state
           key: arch-md5-state-${{ steps.rootfs.outputs.value }}
@@ -71,13 +71,28 @@ jobs:
 
       - name: Commit package updates
         if: steps.packages.outputs.changed == 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add packaging/ksmbd-tools/PKGBUILD
           git commit -m "Bump vendored AUR packages: ${{ steps.packages.outputs.summary }}"
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
+
+          # Another push can land while this job runs; rebase and retry instead
+          # of failing the nightly check on a non-fast-forward.
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${DEFAULT_BRANCH}"; then
+              exit 0
+            fi
+            echo "::warning::push failed (attempt $attempt); rebasing on origin/${DEFAULT_BRANCH}"
+            git fetch origin "$DEFAULT_BRANCH"
+            git rebase "origin/$DEFAULT_BRANCH"
+            sleep 5
+          done
+          echo "::error::could not push the package bump after 3 attempts"
+          exit 1
 
       - name: Trigger image build
         id: trigger
@@ -106,13 +121,22 @@ jobs:
       # bump so the next scheduled run detects the update again and retries.
       - name: Roll back package bump
         if: steps.trigger.outputs.failed == 'true' && steps.packages.outputs.changed == 'true'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git revert --no-edit HEAD
-          git push origin "HEAD:${{ github.event.repository.default_branch }}"
-          echo "::warning::build trigger failed; reverted the package bump so the next run retries"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${DEFAULT_BRANCH}"; then
+              echo "::warning::build trigger failed; reverted the package bump so the next run retries"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::could not push the revert; the vendor bump stays on the branch"
+          exit 1
 
       - name: Fail job after trigger failure
         if: steps.trigger.outputs.failed == 'true'
@@ -130,7 +154,7 @@ jobs:
 
       - name: Save rootfs MD5
         if: steps.arch_md5.outputs.has_changed == 'true' && steps.trigger.outputs.failed != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: arch-state
           key: arch-md5-state-${{ steps.arch_md5.outputs.current }}
@@ -145,9 +169,11 @@ jobs:
           set -uo pipefail
           for workflow in check-arch.yml build-image.yml; do
             echo "::group::Pruning $workflow (keeping 3 newest runs)"
+            # Keep 3 runs per branch: a busy test branch must not push the
+            # default branch's history out of the retention window.
             gh run list --repo "$GITHUB_REPOSITORY" --workflow="$workflow" --limit 1000 \
-              --json databaseId,status \
-              --jq '.[3:] | .[] | select(.status == "completed") | .databaseId' |
+              --json databaseId,status,headBranch \
+              --jq 'group_by(.headBranch) | .[] | .[3:] | .[] | select(.status == "completed") | .databaseId' |
               while read -r run_id; do
                 [ -n "$run_id" ] || continue
                 if gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" >/dev/null 2>&1; then

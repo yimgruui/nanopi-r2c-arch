@@ -104,11 +104,12 @@ Notes:
 
 A local build needs an Arch Linux host (x86_64 works with qemu binfmt,
 aarch64 works natively) and root for `arch-chroot`, bind mounts and image
-assembly.
+assembly. `--print-deps` already adds `qemu-user-static`/`qemu-user-static-binfmt`
+on non-aarch64 hosts.
 
 ```bash
 sudo pacman -S --needed $(./build-image.sh --print-deps) \
-  arch-install-scripts qemu-user-static qemu-user-static-binfmt xz
+  arch-install-scripts xz
 
 # stock image
 sudo ./build-image.sh

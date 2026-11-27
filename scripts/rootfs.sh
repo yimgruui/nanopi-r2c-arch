@@ -200,18 +200,123 @@ install_led_service() {
 }
 
 configure_timezone_and_locale() {
-    echo "    → Configuring timezone (Asia/Shanghai) and UTF-8 locale..."
+    echo "    → Configuring timezone ($IMAGE_TIMEZONE) and locale ($IMAGE_LOCALE)..."
 
-    # --- 默认时区：上海 ---
-    ln -sf /usr/share/zoneinfo/Asia/Shanghai mnt/etc/localtime
-    echo "Asia/Shanghai" > mnt/etc/timezone
-
-    # --- 默认 locale：启用 en_US.UTF-8 与 zh_CN.UTF-8，系统默认 en_US.UTF-8 ---
-    if [ -f mnt/etc/locale.gen ]; then
-        sed -i 's/^#\s*en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' mnt/etc/locale.gen
-        sed -i 's/^#\s*zh_CN\.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' mnt/etc/locale.gen
+    if [ ! -f "mnt/usr/share/zoneinfo/$IMAGE_TIMEZONE" ]; then
+        echo "Error: unknown IMAGE_TIMEZONE: $IMAGE_TIMEZONE" >&2
+        exit 1
     fi
-    echo 'LANG=en_US.UTF-8' > mnt/etc/locale.conf
+
+    ln -sf "/usr/share/zoneinfo/$IMAGE_TIMEZONE" mnt/etc/localtime
+    echo "$IMAGE_TIMEZONE" > mnt/etc/timezone
+
+    # Enable the configured locale plus Simplified/Traditional Chinese, so a
+    # user can switch with localectl without regenerating the image.
+    if [ -f mnt/etc/locale.gen ]; then
+        local loc
+        for loc in "$IMAGE_LOCALE" zh_CN.UTF-8 zh_TW.UTF-8; do
+            case "$loc" in
+                en_US.UTF-8) sed -i 's/^#\s*en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
+                zh_CN.UTF-8) sed -i 's/^#\s*zh_CN\.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
+                zh_TW.UTF-8) sed -i 's/^#\s*zh_TW\.UTF-8 UTF-8/zh_TW.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
+            esac
+        done
+    fi
+    echo "LANG=$IMAGE_LOCALE" > mnt/etc/locale.conf
+}
+
+configure_sshd_hardening() {
+    local cfg="mnt/etc/ssh/sshd_config"
+    local dropin="mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf"
+    local tmp
+
+    case "$IMAGE_SSH_PASSWORD_AUTH" in
+        yes | no) ;;
+        *)
+            echo "Error: IMAGE_SSH_PASSWORD_AUTH must be yes or no" >&2
+            exit 1
+            ;;
+    esac
+
+    if [ ! -f "$cfg" ]; then
+        echo "    → sshd not installed; skipping SSH hardening"
+        return 0
+    fi
+
+    echo "    → Configuring sshd (password authentication: $IMAGE_SSH_PASSWORD_AUTH)..."
+
+    install -d -m 0755 mnt/etc/ssh/sshd_config.d
+    {
+        echo "# Managed by nanopi-r2c-arch (scripts/rootfs.sh)."
+        echo "# Included from the top of sshd_config so these values take effect."
+        echo "PermitRootLogin prohibit-password"
+        if [ "$IMAGE_SSH_PASSWORD_AUTH" = "yes" ]; then
+            echo "PasswordAuthentication yes"
+            echo "KbdInteractiveAuthentication yes"
+        else
+            echo "PasswordAuthentication no"
+            echo "KbdInteractiveAuthentication no"
+        fi
+    } > "$dropin"
+
+    # sshd uses the first value it sees, so the Include line must stay at the
+    # top. Add it only when ALARM's sshd_config does not already have it.
+    if ! grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' "$cfg"; then
+        tmp="$(mktemp)"
+        { echo "Include /etc/ssh/sshd_config.d/*.conf"; echo; cat "$cfg"; } > "$tmp"
+        mv "$tmp" "$cfg"
+    fi
+
+    # Only validate when host keys exist; a keyless image still boots and
+    # sshdgenkeys creates them on first start.
+    if run_arch_chroot test -f /etc/ssh/ssh_host_ed25519_key; then
+        if ! run_arch_chroot sshd -t; then
+            echo "Error: sshd rejected the generated configuration" >&2
+            exit 1
+        fi
+    fi
+}
+
+configure_image_identity() {
+    local kver commit build_date password_note
+
+    kver=$(get_chroot_latest_kver 2>/dev/null || true)
+    commit=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)
+    if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+        build_date=$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)
+    else
+        build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    fi
+
+    cat > mnt/etc/nanopi-r2c-image-release <<EOF
+NanoPi R2C Arch Linux ARM image
+kernel_variant=${KERNEL_VARIANT}
+kernel=${kver:-unknown}
+rootfs_md5=${ARCH_ROOTFS_MD5:-unknown}
+built=${build_date}
+builder=${commit}
+EOF
+
+    if [ "$IMAGE_SSH_PASSWORD_AUTH" = "yes" ]; then
+        password_note="SSH password authentication is ENABLED for this image."
+    else
+        password_note="SSH password authentication is disabled (key-only)."
+    fi
+
+    cat > mnt/etc/motd <<EOF
+
+NanoPi R2C — Arch Linux ARM (${KERNEL_VARIANT} kernel)
+  Built ${build_date} from nanopi-r2c-arch@${commit}
+  Kernel: ${kver:-unknown}
+
+  Default accounts: root/root and alarm/alarm — run 'passwd' before exposing
+  this device to a network.
+  ${password_note}
+  USB volumes mount under /run/media/<label>.
+
+  Release notes: https://github.com/yimgruui/nanopi-r2c-arch
+
+EOF
 }
 
 install_network_config() {
@@ -341,6 +446,8 @@ extract_and_configure() {
     configure_usb_mount
     configure_zsh
     configure_default_editor
+    configure_sshd_hardening
+    configure_image_identity
     prune_packages
 
     slim_rootfs

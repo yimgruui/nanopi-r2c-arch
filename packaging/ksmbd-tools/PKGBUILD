@@ -9,7 +9,6 @@ arch=('aarch64')
 url="https://github.com/cifsd-team/ksmbd-tools"
 license=('GPL-2.0-or-later')
 depends=('libnl' 'glib2' 'glibc' 'gcc-libs')
-provides=('samba')
 makedepends=('meson' 'ninja')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/${pkgver}.tar.gz")
 sha256sums=('43f18da02499f3dd2c021255b95aa127e83254997502fcdcccb34053461effd1')
@@ -24,4 +23,6 @@ build() {
 package() {
     cd "${pkgname}-${pkgver}"
     DESTDIR="${pkgdir}" ninja -C build install
+
+    install -Dm0644 COPYING "${pkgdir}/usr/share/licenses/${pkgname}/COPYING"
 }

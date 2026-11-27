@@ -1,0 +1,4 @@
+# Shell scripts here are mostly libraries sourced by build-image.sh; shellcheck
+# cannot see cross-file usage, so those codes are disabled project-wide.
+shell=bash
+disable=SC1091,SC2034,SC2154

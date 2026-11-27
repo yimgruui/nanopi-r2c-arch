@@ -50,6 +50,12 @@ BOOT_DTB="rockchip/rk3328-nanopi-r2c.dtb"
 TFA_BL31="$TFA_OUTPUT_DIR/bl31-nanopi-r2c.elf"
 UBOOT_ROCKCHIP_BIN="$UBOOT_BUILD_DIR/u-boot-rockchip.bin"
 
+# Image defaults.  Each value can be overridden per build (see print_usage).
+IMAGE_TIMEZONE="${IMAGE_TIMEZONE:-Asia/Shanghai}"
+IMAGE_LOCALE="${IMAGE_LOCALE:-en_US.UTF-8}"
+# SSH is key-only by default; set to "yes" for a lab image that needs passwords.
+IMAGE_SSH_PASSWORD_AUTH="${IMAGE_SSH_PASSWORD_AUTH:-no}"
+
 SHOULD_ENABLE_RESIZE="${SHOULD_ENABLE_RESIZE:-1}"
 SHOULD_SKIP_SLIM="${SHOULD_SKIP_SLIM:-0}"
 SHOULD_SKIP_SHRINK="${SHOULD_SKIP_SHRINK:-0}"
@@ -83,6 +89,11 @@ PACMAN_DEPS=(
     wget
 )
 
+# Building an aarch64 rootfs on an x86_64 host runs the chroot through binfmt.
+if [ "$(uname -m)" != "aarch64" ]; then
+    PACMAN_DEPS+=(qemu-user-static qemu-user-static-binfmt)
+fi
+
 print_usage() {
     cat <<EOF
 Usage: $(basename "${BUILD_SCRIPT:-build-image.sh}") [OPTIONS]
@@ -99,6 +110,10 @@ Environment:
                          (default: repository directory)
   IMAGE_SIZE             Default: 1900M
   ROOTFS_HOSTNAME        Default: nanopi-r2c (image /etc/hostname)
+  IMAGE_TIMEZONE         Default: Asia/Shanghai
+  IMAGE_LOCALE           Default: en_US.UTF-8 (zh_CN.UTF-8 is also generated)
+  IMAGE_SSH_PASSWORD_AUTH
+                         Default: no (key-only SSH; "yes" enables passwords)
   KERNEL_VARIANT          Default: stock (stock|minimal)
   R2C_KERNEL_REPO_URL    Minimal-kernel pacman repo URL (required for minimal)
   R2C_KERNEL_KEY_FPR     Minimal-kernel repo key fingerprint (required for minimal)
@@ -151,7 +166,7 @@ setup_directories() {
     UBOOT_ROCKCHIP_BIN="$UBOOT_BUILD_DIR/u-boot-rockchip.bin"
 
     echo "    Build root: $BUILD_ROOT"
-    cd "$BUILD_ROOT"
+    cd "$BUILD_ROOT" || { echo "Error: cannot enter $BUILD_ROOT" >&2; exit 1; }
 }
 
 # Partition helpers — loop-free (Docker/act often lacks working /dev/loop*).

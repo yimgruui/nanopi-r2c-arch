@@ -55,7 +55,8 @@ install_appliance_packages() {
     run_chroot_pacman -S --needed parted exfatprogs dosfstools ntfs-3g ntfsprogs \
         zsh zsh-syntax-highlighting zsh-autosuggestions zsh-completions sudo
 
-    # Nanopi appliance user: passwordless sudo via wheel.
+    # The appliance user may use sudo with its own password (the stock wheel
+    # rule); this image deliberately does not enable NOPASSWD.
     run_arch_chroot usermod -aG wheel "$APPLIANCE_USER"
     if [ -f mnt/etc/sudoers ]; then
         sed -i -E 's/^#[[:space:]]*%wheel[[:space:]]+ALL=\(ALL:ALL\)[[:space:]]+ALL/%wheel ALL=(ALL:ALL) ALL/' mnt/etc/sudoers
@@ -168,7 +169,7 @@ EOF
 }
 
 prune_packages() {
-    local -a remove=(nano netctl dhcpcd net-tools)
+    local -a remove=(nano netctl dhcpcd net-tools cloud-utils)
     local -a installed=()
     local p
 
@@ -315,10 +316,33 @@ verify_appliance_stack() {
         failures=1
     fi
 
-    if [ -x mnt/usr/bin/nft ]; then
-        echo "       firewall: OK (nft; iptables kept for iproute2's libxtables)"
+    if grep -qx 'MOUNT_ROOT=/run/media' mnt/etc/usb-mount.conf; then
+        echo "       usb automount root: OK (/run/media, tmpfs — no stale mountpoints)"
     else
-        echo "       firewall: FAIL (nft missing)" >&2
+        echo "       usb automount root: FAIL (expected MOUNT_ROOT=/run/media)" >&2
+        failures=1
+    fi
+
+    if [ -f mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf ] &&
+        grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' mnt/etc/ssh/sshd_config &&
+        grep -q '^PermitRootLogin prohibit-password$' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf; then
+        echo "       sshd: OK (drop-in included; permitted auth follows IMAGE_SSH_PASSWORD_AUTH)"
+    else
+        echo "       sshd: FAIL (drop-in or Include line missing)" >&2
+        failures=1
+    fi
+
+    if [ -f mnt/etc/nanopi-r2c-image-release ] && grep -q '^kernel_variant=' mnt/etc/nanopi-r2c-image-release; then
+        echo "       image identity: OK (/etc/nanopi-r2c-image-release)"
+    else
+        echo "       image identity: FAIL (release stamp missing)" >&2
+        failures=1
+    fi
+
+    if [ -x mnt/usr/bin/nft ]; then
+        echo "       nft: OK (available; this image ships no router/firewall rules)"
+    else
+        echo "       nft: FAIL (nft missing)" >&2
         failures=1
     fi
 
