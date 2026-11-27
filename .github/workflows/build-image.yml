@@ -39,17 +39,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build environment
-        run: |
-          set -euo pipefail
-          # The workspace is owned by the runner user, not by the container root.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          # Reproducible timestamps and an identifiable build.
-          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
-          echo "BUILD_GIT_COMMIT=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
-          cat /etc/os-release | sed -n 's/^\(PRETTY_NAME\)=\(.*\)/\1: \2/p'
-          pacman --version | head -n1
-
       - id: arch_md5
         run: |
           set -euo pipefail
@@ -121,6 +110,17 @@ jobs:
           # release can be audited (or rebuilt) later.
           mkdir -p output
           { pacman -Q; echo; uname -a; } | sort > output/toolchain-packages.txt
+
+      - name: Build environment
+        run: |
+          set -euo pipefail
+          # The workspace is owned by the runner user, not by the container root.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Reproducible timestamps and an identifiable build.
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "BUILD_GIT_COMMIT=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          cat /etc/os-release | sed -n 's/^\(PRETTY_NAME\)=\(.*\)/\1: \2/p'
+          pacman --version | head -n1
 
       - name: Build stock image
         run: |
