@@ -9,6 +9,9 @@ checkout_tfa_ref() {
     run_git_tfa fetch --depth 1 origin "$TFA_REF"
     run_git_tfa checkout --detach FETCH_HEAD >/dev/null
     run_git_tfa reset --hard FETCH_HEAD >/dev/null
+    # Keep the reuse path and the update path equally clean, so files from the
+    # previous checkout cannot leak into the new build.
+    run_git_tfa clean -fdx >/dev/null
 }
 
 fetch_tfa_tree() {

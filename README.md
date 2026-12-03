@@ -60,21 +60,19 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
 - The root partition and filesystem grow to fill the card on the first boot
   (`parted` + online `resize2fs`).
 - Credentials come from the Arch Linux ARM rootfs: `root`/`root` and
-  `alarm`/`alarm`. First boot must use the serial console (`ttyS2`,
-  `1500000` baud): SSH is key-only by default, so no password login works until
-  you add a public key. **Change both passwords immediately** (`passwd`,
-  `passwd alarm`) — they are still what `sudo` asks for.
+  `alarm`/`alarm`. SSH accepts these password logins by default, exactly like
+  the serial console (`ttyS2`, `1500000` baud). **Change both passwords
+  immediately** (`passwd`, `passwd alarm`) — they are also what `sudo` asks
+  for, and anything on the LAN can reach SSH until you do.
 - `alarm` is in `wheel` and `%wheel` is enabled in sudoers (password required;
   there is no `NOPASSWD` rule), so `sudo` works out of the box.
-- `sshd` is enabled, but the image ships
-  `/etc/ssh/sshd_config.d/10-nanopi-r2c.conf`: root may only log in with a key
-  (`PermitRootLogin prohibit-password`) and password authentication is off.
-  Install your public key in `/root/.ssh/authorized_keys` (or the `alarm`
-  account's) over the serial console, or by mounting the SD card on another
-  machine (`mkdir -p /mnt/root/.ssh` and write `authorized_keys`, mode 0600)
-  before relying on SSH. Build with
-  `IMAGE_SSH_PASSWORD_AUTH=yes` to keep password logins — only do that on a
-  trusted LAN.
+- `sshd` is enabled with
+  `/etc/ssh/sshd_config.d/10-nanopi-r2c.conf`: password authentication is on
+  and root may log in with a password (`PermitRootLogin yes`). This assumes a
+  trusted LAN. Public-key logins keep working in both variants; build with
+  `IMAGE_SSH_PASSWORD_AUTH=no` to ship a key-only image
+  (`PasswordAuthentication no`, `PermitRootLogin prohibit-password`) and place
+  your public key in `/root/.ssh/authorized_keys` (mode 0600) as usual.
 - Timezone defaults to `Asia/Shanghai` and the locale to `en_US.UTF-8`; both
   are build-time settings (`IMAGE_TIMEZONE`, `IMAGE_LOCALE`).
 - The exact build is recorded in `/etc/nanopi-r2c-image-release` (kernel,
@@ -191,7 +189,8 @@ kernel repo signing key). Optional variable: `R2C_KERNEL_REPO_URL`.
 
 Image settings can be overridden through the environment, e.g.
 `IMAGE_TIMEZONE=Europe/Berlin IMAGE_LOCALE=de_DE.UTF-8
-IMAGE_SSH_PASSWORD_AUTH=no sudo -E ./build-image.sh`.
+IMAGE_SSH_PASSWORD_AUTH=no sudo -E ./build-image.sh` (the last one builds a
+key-only image; password authentication is the default).
 
 A local build is still possible on an Arch Linux host:
 

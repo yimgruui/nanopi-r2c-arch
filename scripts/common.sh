@@ -53,8 +53,9 @@ UBOOT_ROCKCHIP_BIN="$UBOOT_BUILD_DIR/u-boot-rockchip.bin"
 # Image defaults.  Each value can be overridden per build (see print_usage).
 IMAGE_TIMEZONE="${IMAGE_TIMEZONE:-Asia/Shanghai}"
 IMAGE_LOCALE="${IMAGE_LOCALE:-en_US.UTF-8}"
-# SSH is key-only by default; set to "yes" for a lab image that needs passwords.
-IMAGE_SSH_PASSWORD_AUTH="${IMAGE_SSH_PASSWORD_AUTH:-no}"
+# SSH accepts passwords by default (root and alarm); set to "no" for a
+# key-only image.  Password images are meant for trusted LANs only.
+IMAGE_SSH_PASSWORD_AUTH="${IMAGE_SSH_PASSWORD_AUTH:-yes}"
 
 SHOULD_ENABLE_RESIZE="${SHOULD_ENABLE_RESIZE:-1}"
 SHOULD_SKIP_SLIM="${SHOULD_SKIP_SLIM:-0}"
@@ -111,9 +112,10 @@ Environment:
   IMAGE_SIZE             Default: 1900M
   ROOTFS_HOSTNAME        Default: nanopi-r2c (image /etc/hostname)
   IMAGE_TIMEZONE         Default: Asia/Shanghai
-  IMAGE_LOCALE           Default: en_US.UTF-8 (zh_CN.UTF-8 is also generated)
+  IMAGE_LOCALE           Default: en_US.UTF-8 (zh_CN.UTF-8 and zh_TW.UTF-8 are also generated)
   IMAGE_SSH_PASSWORD_AUTH
-                         Default: no (key-only SSH; "yes" enables passwords)
+                         Default: yes (password SSH for root and alarm;
+                         "no" enables key-only authentication)
   KERNEL_VARIANT          Default: stock (stock|minimal)
   R2C_KERNEL_REPO_URL    Minimal-kernel pacman repo URL (required for minimal)
   R2C_KERNEL_KEY_FPR     Minimal-kernel repo key fingerprint (required for minimal)

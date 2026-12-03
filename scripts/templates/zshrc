@@ -7,8 +7,8 @@ SAVEHIST=20000
 setopt append_history share_history hist_ignore_dups hist_ignore_space
 setopt hist_reduce_blanks autocd no_beep
 
-# Completion: official extra completions plus menu selection.
-fpath=(/usr/share/zsh-completions $fpath)
+# Completion: Arch's /usr/share/zsh/site-functions is already on the default
+# fpath (that is where zsh-completions installs); add menu selection.
 autoload -Uz compinit && compinit -i
 zstyle ':completion:*' menu select
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|=*' 'l:|=* r:|=*'

@@ -1,9 +1,9 @@
 # Generic USB storage automounter.
 #
 # Any filesystem, any label: the helper picks the mountpoint
-# (/media/<label>, then <uuid>, then usb-<kernel-name>) and the mount options.
-# Support for a given filesystem depends on the kernel (and on helpers such as
-# ntfs-3g); nothing here is tied to one type or one label.
+# (/run/media/<label>, then <uuid>, then usb-<kernel-name>) and the mount
+# options.  Support for a given filesystem depends on the kernel (and on
+# helpers such as ntfs-3g); nothing here is tied to one type or one label.
 #
 # The unit is bound to the device unit, so unplugging it stops the service and
 # its ExecStop detaches the mountpoint.

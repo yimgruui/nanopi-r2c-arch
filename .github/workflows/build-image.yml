@@ -314,8 +314,8 @@ jobs:
 
             **First boot:** log in as `root`/`root` or `alarm`/`alarm` on the
             serial console (`ttyS2`, 1500000 baud) or over SSH. SSH accepts
-            keys only by default (build with `IMAGE_SSH_PASSWORD_AUTH=yes` to
-            allow passwords), and `sudo` asks for the user's password. Change
+            password logins by default (build with `IMAGE_SSH_PASSWORD_AUTH=no`
+            for key-only), and `sudo` asks for the user's password. Change
             both default passwords before exposing the device to an untrusted
             network.
 

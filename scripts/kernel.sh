@@ -11,7 +11,7 @@ R2C_KERNEL_PKGVER="${R2C_KERNEL_PKGVER:-}"
 R2C_KERNEL_REPO_WEB="${R2C_KERNEL_REPO_WEB:-https://github.com/yimgruui/nanopi-r2c-kernel-arch}"
 
 trust_r2c_kernel_key() {
-    local key="/tmp/nanopi-r2c-kernel-arch.pub"
+    local key
     local expected="${R2C_KERNEL_KEY_FPR//[[:space:]]/}"
     local actual
 
@@ -22,14 +22,30 @@ trust_r2c_kernel_key() {
         exit 1
     fi
 
-    wget -q -O "$key" "$R2C_KERNEL_KEY_URL"
+    # mktemp: a fixed /tmp path is a symlink target for other local users when
+    # this build runs as root on a shared host.
+    key=$(mktemp --suffix=.pub) || {
+        echo "Error: cannot create a temporary key file" >&2
+        exit 1
+    }
+    if ! wget -q -O "$key" "$R2C_KERNEL_KEY_URL"; then
+        rm -f "$key"
+        echo "Error: could not download $R2C_KERNEL_KEY_URL" >&2
+        exit 1
+    fi
     actual=$(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
     if [ "$actual" != "$expected" ]; then
+        rm -f "$key"
         echo "Error: R2C kernel key fingerprint mismatch (expected $expected, got ${actual:-none})" >&2
         exit 1
     fi
 
-    install -D -m 0644 "$key" mnt/usr/share/nanopi-r2c-kernel-arch/key.pub
+    if ! install -D -m 0644 "$key" mnt/usr/share/nanopi-r2c-kernel-arch/key.pub; then
+        rm -f "$key"
+        echo "Error: cannot install the kernel repo key" >&2
+        exit 1
+    fi
+    rm -f "$key"
     run_arch_chroot pacman-key --add /usr/share/nanopi-r2c-kernel-arch/key.pub
     run_arch_chroot pacman-key --lsign-key "$expected"
 }

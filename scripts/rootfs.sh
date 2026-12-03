@@ -249,11 +249,14 @@ configure_sshd_hardening() {
     {
         echo "# Managed by nanopi-r2c-arch (scripts/rootfs.sh)."
         echo "# Included from the top of sshd_config so these values take effect."
-        echo "PermitRootLogin prohibit-password"
         if [ "$IMAGE_SSH_PASSWORD_AUTH" = "yes" ]; then
+            # Password login is the default; root included, since the image is
+            # meant for a trusted LAN and has no shipped public keys.
+            echo "PermitRootLogin yes"
             echo "PasswordAuthentication yes"
             echo "KbdInteractiveAuthentication yes"
         else
+            echo "PermitRootLogin prohibit-password"
             echo "PasswordAuthentication no"
             echo "KbdInteractiveAuthentication no"
         fi
@@ -298,7 +301,7 @@ builder=${commit}
 EOF
 
     if [ "$IMAGE_SSH_PASSWORD_AUTH" = "yes" ]; then
-        password_note="SSH password authentication is ENABLED for this image."
+        password_note="SSH password authentication is ENABLED (root and alarm)."
     else
         password_note="SSH password authentication is disabled (key-only)."
     fi

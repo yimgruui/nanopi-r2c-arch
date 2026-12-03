@@ -138,6 +138,9 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 | `R2C_KERNEL_KEY_FPR` | empty | required for `minimal` |
 | `R2C_KERNEL_PKGVER` | latest | pin the minimal kernel version; must be >= 7.3.3-3 for the automounter filesystems |
 | `IMAGE_SIZE` | `1900M` | raw image size |
+| `IMAGE_TIMEZONE` | `Asia/Shanghai` | image timezone |
+| `IMAGE_LOCALE` | `en_US.UTF-8` | image locale (`zh_CN`/`zh_TW` are also generated) |
+| `IMAGE_SSH_PASSWORD_AUTH` | `yes` | password SSH for root and alarm; `no` builds a key-only image |
 | `ROOTFS_HOSTNAME` | `nanopi-r2c` | `/etc/hostname` |
 | `BUILD_ROOT` | repository dir | generated data root |
 | `CACHE_DIR` / `OUTPUT_DIR` | `$BUILD_ROOT/cache` / `$BUILD_ROOT/output` | |

@@ -246,25 +246,38 @@ initramfs_missing_modules() {
 
 append_initramfs_modules() {
     local conf="mnt/etc/mkinitcpio.conf"
-    local line new mod
+    local line inner new mod
 
     [ -f "$conf" ] || return 1
 
     line=$(grep -m1 '^MODULES=' "$conf" || true)
     [ -n "$line" ] || return 1
 
-    new="$line"
+    # Only a canonical MODULES=(...) line is safe to rewrite; anything else
+    # (trailing comment, line continuation) would be truncated by a blind sed.
+    if [[ ! "$line" =~ ^MODULES=\([^\)]*\)$ ]]; then
+        echo "    Warning: unexpected MODULES= line in $conf, not touching it:" >&2
+        echo "      $line" >&2
+        echo "    Add the boot modules manually: $*" >&2
+        return 1
+    fi
+
+    inner="${line#MODULES=(}"
+    inner="${inner%)}"
+    new="$inner"
     for mod in "$@"; do
-        case "$new" in
-            *"$mod"*) ;;
-            *) new="${new%)*} $mod)" ;;
+        case " $new " in
+            *" $mod "*) ;;
+            *) new="${new:+$new }$mod" ;;
         esac
     done
 
-    [ "$new" = "$line" ] && return 0
+    [ "$new" = "$inner" ] && return 0
 
+    # Rewrite only the first MODULES= line that was inspected above.
+    lineno=$(grep -n -m1 '^MODULES=' "$conf" | cut -d: -f1)
     printf '       Adding to MODULES: %s\n' "$*"
-    sed -i "s|^MODULES=.*|$new|" "$conf"
+    sed -i "${lineno}s|^MODULES=.*|MODULES=($new)|" "$conf"
 }
 
 verify_initramfs_boot_support() {

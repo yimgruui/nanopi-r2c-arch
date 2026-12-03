@@ -20,6 +20,10 @@ EOF
     # which qbittorrent-nox from [extra] needs (libQt6Core.so.6).
 
     if ! grep -q '^\[archlinuxcn\]' mnt/etc/pacman.conf; then
+        # Bootstrap exception: the keyring package has to be fetched before its
+        # key exists, so this repo starts unsigned (TOFU over HTTPS). It is
+        # switched to SigLevel = Required right after archlinuxcn-keyring is
+        # installed and the key is populated.
         cat >> mnt/etc/pacman.conf <<'EOF'
 
 [archlinuxcn]
@@ -90,15 +94,28 @@ build_aur_package() {
 install_aur_packages() {
     local cache="$CACHE_DIR/aur-packages"
     local name=ksmbd-tools
+    local pkgver="" pkgrel="1"
 
     echo "    → Installing ksmbd-tools (vendored AUR package)..."
     mkdir -p "$cache"
     rm -rf mnt/var/tmp/aur-pkgs
     install -d -m 0755 mnt/var/tmp/aur-pkgs
 
-    if compgen -G "$cache/${name}-*.pkg.tar.*" >/dev/null; then
-        echo "    → Using cached $name package"
-        cp "$cache/${name}-"*.pkg.tar.* mnt/var/tmp/aur-pkgs/
+    # Bind the cache to the vendored PKGBUILD version: matching any
+    # ksmbd-tools-* package would silently install a stale build after a
+    # version/release bump without clearing the cache directory.  Single awk
+    # processes (no sed|head pipe) keep this safe under pipefail.
+    if [ -f "$SCRIPT_DIR/packaging/$name/PKGBUILD" ]; then
+        pkgver=$(awk '/^pkgver=/{sub(/^pkgver=/,""); print; exit}' \
+            "$SCRIPT_DIR/packaging/$name/PKGBUILD")
+        pkgrel=$(awk '/^pkgrel=/{sub(/^pkgrel=/,""); print; exit}' \
+            "$SCRIPT_DIR/packaging/$name/PKGBUILD")
+    fi
+    [ -n "$pkgrel" ] || pkgrel=1
+
+    if [ -n "$pkgver" ] && compgen -G "$cache/${name}-${pkgver}-${pkgrel}-*.pkg.tar.*" >/dev/null; then
+        echo "    → Using cached $name package (${pkgver}-${pkgrel})"
+        cp "$cache/${name}-${pkgver}-${pkgrel}-"*.pkg.tar.* mnt/var/tmp/aur-pkgs/
     else
         run_chroot_pacman -S --needed base-devel git meson ninja intltool gettext
 
@@ -264,10 +281,11 @@ verify_appliance_stack() {
     if [ -x mnt/usr/bin/zsh ] &&
         [ -f mnt/usr/share/zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ] &&
         [ -f mnt/usr/share/zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ] &&
+        [ -n "$(ls -A mnt/usr/share/zsh/site-functions 2>/dev/null)" ] &&
         [ -f "mnt/home/$APPLIANCE_USER/.zshrc" ] && [ -f mnt/root/.zshrc ]; then
-        echo "       zsh: OK (highlighting + autosuggestions, alarm and root)"
+        echo "       zsh: OK (highlighting + autosuggestions + completions, alarm and root)"
     else
-        echo "       zsh: FAIL (packages, plugins or .zshrc missing)" >&2
+        echo "       zsh: FAIL (packages, plugins, completions or .zshrc missing)" >&2
         failures=1
     fi
 
@@ -323,12 +341,26 @@ verify_appliance_stack() {
         failures=1
     fi
 
+    local sshd_ok=0
     if [ -f mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf ] &&
-        grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' mnt/etc/ssh/sshd_config &&
-        grep -q '^PermitRootLogin prohibit-password$' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf; then
-        echo "       sshd: OK (drop-in included; permitted auth follows IMAGE_SSH_PASSWORD_AUTH)"
+        grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' mnt/etc/ssh/sshd_config; then
+        case "$IMAGE_SSH_PASSWORD_AUTH" in
+            yes)
+                grep -qx 'PermitRootLogin yes' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf &&
+                    grep -qx 'PasswordAuthentication yes' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf &&
+                    sshd_ok=1
+                ;;
+            no)
+                grep -qx 'PermitRootLogin prohibit-password' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf &&
+                    grep -qx 'PasswordAuthentication no' mnt/etc/ssh/sshd_config.d/10-nanopi-r2c.conf &&
+                    sshd_ok=1
+                ;;
+        esac
+    fi
+    if [ "$sshd_ok" -eq 1 ]; then
+        echo "       sshd: OK (drop-in included; password auth: $IMAGE_SSH_PASSWORD_AUTH)"
     else
-        echo "       sshd: FAIL (drop-in or Include line missing)" >&2
+        echo "       sshd: FAIL (drop-in, Include line, or auth policy mismatch)" >&2
         failures=1
     fi
 
