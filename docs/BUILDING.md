@@ -139,7 +139,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 | `R2C_KERNEL_PKGVER` | latest | pin the minimal kernel version; must be >= 7.3.3-3 for the automounter filesystems |
 | `IMAGE_SIZE` | `1900M` | raw image size |
 | `IMAGE_TIMEZONE` | `Asia/Shanghai` | image timezone |
-| `IMAGE_LOCALE` | `en_US.UTF-8` | image locale (`zh_CN` is also generated) |
+| `IMAGE_LOCALE` | `en_US.UTF-8` | `en_US.UTF-8` or `zh_CN.UTF-8` (validated); generate other locales on the device |
 | `IMAGE_SSH_PASSWORD_AUTH` | `yes` | password SSH for root and alarm; `no` builds a key-only image |
 | `ROOTFS_HOSTNAME` | `nanopi-r2c` | `/etc/hostname` |
 | `BUILD_ROOT` | repository dir | generated data root |
@@ -164,7 +164,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
    vendored PKGBUILD (ksmbd service left disabled), the generic USB automounter
    installed (`ntfs-3g`/`ntfsprogs`, ksmbd ordering drop-in), zsh for `alarm`
    and `root` with syntax highlighting/autosuggestions, user/editor defaults,
-   package pruning.
+   the `man-db` index, a 50 MiB journal cap, package pruning.
 5. Stock kernel gets a Motorcomm PHY check; the minimal variant replaces the
    kernel from the signed pacman repo.
 6. `/boot/boot.scr` generated, initramfs boot path verified (modules added and
@@ -184,6 +184,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 | `exceeds GitHub's 2147483648-byte asset limit` | Lower `IMAGE_SIZE` or reduce content; the compressed `.img.xz` must stay below 2 GiB |
 | `failed to prepare transaction` during pruning | A package that is kept started depending on one being removed; drop it from the prune list in `scripts/tuning.sh` |
 | `pacman -Qkk` reports `/etc/resolv.conf (File type mismatch)` | Expected: the image links `/etc/resolv.conf` to the systemd-resolved stub, while the `filesystem` package ships a regular file. This single warning does not indicate corruption; every other file should be clean. |
+| `unsupported IMAGE_LOCALE` | Only `en_US.UTF-8` and `zh_CN.UTF-8` can be generated during the build. Use one of those and run `locale-gen` on the device for anything else (the i18n sources are kept). |
 | Release exists but a variant is missing | The minimal build is allowed to fail; the stock image still publishes and the workflow logs a warning |
 
 ## Release checklist
@@ -192,7 +193,9 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 2. Flash the stock image and verify: serial console, both NICs with DHCP, USB
    hot-plug mount (ext4/vfat/exFAT/NTFS3/btrfs/XFS/F2FS, labelled and
    unlabelled), NTFS formatting with `mkntfs`, zsh highlighting/completion for
-   `alarm` and `root`, fan curve; configure and start ksmbd manually to test
-   SMB.
+   `alarm` and `root`, `man ls`, fan curve, the 50 MiB journal cap
+   (`systemctl show systemd-journald -p SystemMaxUse`) and `pacman -Qkk`
+   (only the `/etc/resolv.conf` notice); configure and start ksmbd manually to
+   test SMB.
 3. Merge to the default branch; the nightly `check-arch.yml` run will then
    publish the regular release.

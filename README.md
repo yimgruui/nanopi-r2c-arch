@@ -33,6 +33,11 @@ bumps are committed back to the default branch automatically. In addition,
 Asia/Shanghai) and publishes a fresh release even when the rootfs is unchanged,
 so the image never drifts far behind current ALARM packages.
 
+Both images keep package documentation, man pages and the `en_US`/`zh_CN`
+locales (see [Packages and system](#packages-and-system)). That makes the
+`.img.xz` larger than a stripped build, but keeps `pacman -Qkk` meaningful;
+downloads are roughly 185 MiB (minimal) and 245 MiB (stock).
+
 ## Flash
 
 Verify the compressed image and, for builds published from CI, its
@@ -162,7 +167,11 @@ exposing the share beyond a trusted LAN.
 - `man-db` is installed with a pre-built index (`mandb`), so `man <topic>`
   works offline. Package documentation, man pages and locales (`en_US.UTF-8`,
   `zh_CN.UTF-8`) ship as packaged; the pacman download cache is cleared and the
-  package files themselves are left intact, which keeps `pacman -Qkk` clean.
+  package files themselves are left intact, which keeps `pacman -Qkk` clean
+  apart from the expected `/etc/resolv.conf` type notice explained in the
+  troubleshooting section. Keeping those files costs roughly 60 MiB in the
+  compressed image; stripping them would make `pacman -Qkk` report thousands of
+  missing files, which is why the build clears only the download cache.
 - The persistent journal is capped at 50 MiB
   (`/etc/systemd/journald.conf.d/10-nanopi-r2c-size.conf`); journald would
   otherwise use 10% of the root filesystem, which is a lot of SD-card wear.
@@ -196,9 +205,11 @@ Required repository secret: `R2C_KERNEL_KEY_FPR` (fingerprint of the minimal
 kernel repo signing key). Optional variable: `R2C_KERNEL_REPO_URL`.
 
 Image settings can be overridden through the environment, e.g.
-`IMAGE_TIMEZONE=Europe/Berlin IMAGE_LOCALE=de_DE.UTF-8
+`IMAGE_TIMEZONE=Europe/Berlin IMAGE_LOCALE=zh_CN.UTF-8
 IMAGE_SSH_PASSWORD_AUTH=no sudo -E ./build-image.sh` (the last one builds a
-key-only image; password authentication is the default).
+key-only image; password authentication is the default). `IMAGE_LOCALE` accepts
+`en_US.UTF-8` or `zh_CN.UTF-8`; other locales have to be generated on the device
+afterwards.
 
 A local build is still possible on an Arch Linux host:
 
