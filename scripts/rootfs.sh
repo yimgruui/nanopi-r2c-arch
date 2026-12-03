@@ -347,6 +347,20 @@ DHCP=yes
 IPv6AcceptRA=yes
 EOF
 
+    # The R2C is often used with only one port plugged in. The stock
+    # wait-online unit requires every managed link to be online, so an idle
+    # port makes it time out and leaves the system in the "degraded" state;
+    # wait for any link instead and succeed as soon as one port is up.
+    install -d -m 0755 \
+        mnt/etc/systemd/system/systemd-networkd-wait-online.service.d
+    cat > mnt/etc/systemd/system/systemd-networkd-wait-online.service.d/10-nanopi-r2c-any.conf <<'EOF'
+# Both Ethernet ports are managed by systemd-networkd, but an unplugged port
+# is not a boot failure. Succeed when at least one link is online.
+[Service]
+ExecStart=
+ExecStart=/usr/lib/systemd/systemd-networkd-wait-online --any
+EOF
+
     run_arch_chroot systemctl enable systemd-networkd.service systemd-resolved.service
 
     # These would race systemd-networkd for the same links.

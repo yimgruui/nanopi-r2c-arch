@@ -24,6 +24,11 @@ CPU_TEMP=/sys/class/thermal/thermal_zone0/temp
 TEMP_THRESHOLDS=(75000 63000 58000 55000 54000 52000 51000)
 DUTIES=(100000 300000 500000 700000 800000 900000 950000)
 
+# Once the fan is spinning, keep it running until the SoC clearly drops below
+# the 51 C entry point. Without this hysteresis a board idling right at the
+# threshold toggles the fan on and off on every poll.
+TEMP_OFF=49000
+
 log() {
     printf 'fan-monitor: %s\n' "$*" >&2
 }
@@ -111,6 +116,14 @@ while :; do
             break
         fi
     done
+
+    # Hysteresis: hold the current speed while the temperature sits between
+    # the entry point (51 C) and TEMP_OFF instead of switching off every time
+    # it dips under the threshold.
+    if [ "$duty" = "$DUTY_OFF" ] && [ "$current" != "$DUTY_OFF" ] \
+        && [ "$temp" -gt "$TEMP_OFF" ]; then
+        duty="$current"
+    fi
 
     # Kick the fan before slowing it down: the tachometer needs a moment to
     # start from a standstill.
