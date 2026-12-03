@@ -308,6 +308,12 @@ jobs:
             - `zsh` for `alarm` and `root` with syntax highlighting,
               autosuggestions and completion; ANSI-only prompts, no extra
               fonts.
+            - `man-db` with a pre-built index, and package documentation kept in
+              place, so `man <topic>` works offline and `pacman -Qkk` stays
+              clean.
+            - `en_US.UTF-8` and `zh_CN.UTF-8` locales (Traditional Chinese is
+              not generated); the persistent journal is capped at 50 MiB to
+              limit SD-card writes.
             - ALARM `[aur]` is kept for `qt6-base-headless` (used by
               `qbittorrent-nox`).
             - `udevil`/`devmon` are no longer installed or used.

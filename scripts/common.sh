@@ -112,7 +112,7 @@ Environment:
   IMAGE_SIZE             Default: 1900M
   ROOTFS_HOSTNAME        Default: nanopi-r2c (image /etc/hostname)
   IMAGE_TIMEZONE         Default: Asia/Shanghai
-  IMAGE_LOCALE           Default: en_US.UTF-8 (zh_CN.UTF-8 and zh_TW.UTF-8 are also generated)
+  IMAGE_LOCALE           Default: en_US.UTF-8 (zh_CN.UTF-8 is also generated)
   IMAGE_SSH_PASSWORD_AUTH
                          Default: yes (password SSH for root and alarm;
                          "no" enables key-only authentication)

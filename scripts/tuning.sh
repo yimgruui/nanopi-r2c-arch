@@ -55,9 +55,9 @@ system_upgrade() {
 }
 
 install_appliance_packages() {
-    echo "    → Installing appliance packages (parted, exfatprogs, dosfstools, ntfs-3g, ntfsprogs, zsh, sudo)..."
+    echo "    → Installing appliance packages (parted, exfatprogs, dosfstools, ntfs-3g, ntfsprogs, zsh, man-db, sudo)..."
     run_chroot_pacman -S --needed parted exfatprogs dosfstools ntfs-3g ntfsprogs \
-        zsh zsh-syntax-highlighting zsh-autosuggestions zsh-completions sudo
+        zsh zsh-syntax-highlighting zsh-autosuggestions zsh-completions man-db sudo
 
     # The appliance user may use sudo with its own password (the stock wheel
     # rule); this image deliberately does not enable NOPASSWD.
@@ -131,6 +131,12 @@ install_aur_packages() {
 
     run_arch_chroot sh -c 'pacman -U --noconfirm /var/tmp/aur-pkgs/*.pkg.tar.*'
     rm -rf mnt/var/tmp/aur-pkgs
+
+    # ksmbd-tools ships only a sample configuration; materialise it so that
+    # enabling the service later does not fail on the missing file.
+    if [ -f mnt/etc/ksmbd/ksmbd.conf.example ] && [ ! -e mnt/etc/ksmbd/ksmbd.conf ]; then
+        install -m 0644 mnt/etc/ksmbd/ksmbd.conf.example mnt/etc/ksmbd/ksmbd.conf
+    fi
 }
 
 configure_usb_mount() {
@@ -205,20 +211,23 @@ prune_packages() {
 }
 
 strip_image() {
-    echo "    → Stripping docs, man pages, unused locales and DTBs..."
+    echo "    → Clearing the pacman package cache..."
 
-    rm -rf mnt/usr/share/doc mnt/usr/share/man mnt/usr/share/info mnt/usr/share/help
-    find mnt/usr/share/locale -mindepth 1 -maxdepth 1 \
-        ! -name 'en*' ! -name 'zh_CN' ! -name 'zh_TW' -exec rm -rf {} + 2>/dev/null || true
-    rm -rf mnt/usr/share/i18n
-
-    # pacman -Scc answers "no" to the cache prompt under --noconfirm, and the
-    # firmware slim-down downloads again afterwards; drop the cache for real.
+    # Do not remove files owned by packages here. Deleting docs, man pages,
+    # locales, Image.gz or DTBs makes `pacman -Qkk` report thousands of
+    # "altered file" warnings, which defeats integrity checking on the
+    # appliance. The image keeps its man pages (man-db + index) and the
+    # generated en_US/zh_CN locales; only the download cache, which is not
+    # tracked by the package database, is cleared.
     rm -rf mnt/var/cache/pacman/pkg/*
 
-    # Only the R2C device tree and the raw kernel image are used by boot.scr.
-    rm -f mnt/boot/Image.gz
-    find mnt/boot/dtbs -mindepth 1 -maxdepth 1 -type d ! -name rockchip -exec rm -rf {} + 2>/dev/null || true
+    # Rebuild the man index after every package change (ksmbd-tools arrives
+    # from the AUR after man-db), so `man foo` works offline on first boot.
+    # mandb exits non-zero on warnings; verify_appliance_stack() checks that
+    # the resulting index exists.
+    if ! run_arch_chroot mandb -q; then
+        echo "    Warning: mandb reported problems; the verify step checks the index" >&2
+    fi
 }
 
 verify_appliance_stack() {
@@ -318,6 +327,35 @@ verify_appliance_stack() {
         failures=1
     else
         echo "       ksmbd service: OK (disabled, manual start)"
+    fi
+
+    if [ -f mnt/etc/ksmbd/ksmbd.conf ]; then
+        echo "       ksmbd config: OK (ksmbd.conf present)"
+    else
+        echo "       ksmbd config: FAIL (ksmbd.conf missing)" >&2
+        failures=1
+    fi
+
+    if [ -x mnt/usr/bin/man ] && [ -s mnt/var/cache/man/index.db ]; then
+        echo "       man pages: OK (man-db + prebuilt index)"
+    else
+        echo "       man pages: FAIL (man-db or its index missing)" >&2
+        failures=1
+    fi
+
+    if grep -qx 'SystemMaxUse=50M' \
+        mnt/etc/systemd/journald.conf.d/10-nanopi-r2c-size.conf 2>/dev/null; then
+        echo "       journald: OK (50M cap)"
+    else
+        echo "       journald: FAIL (size cap drop-in missing)" >&2
+        failures=1
+    fi
+
+    if grep -q '^zh_TW\.UTF-8' mnt/etc/locale.gen 2>/dev/null; then
+        echo "       locale: FAIL (zh_TW.UTF-8 still enabled)" >&2
+        failures=1
+    else
+        echo "       locale: OK (en_US + zh_CN only)"
     fi
 
     if grep -qE "^wheel:.*[[:space:],:]${APPLIANCE_USER}(,|$)" mnt/etc/group; then

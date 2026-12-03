@@ -111,6 +111,12 @@ build_uboot() {
         -e 's/PyString_FromString(/PyUnicode_FromString(/' \
         "$UBOOT_DIR/scripts/dtc/pylibfdt/libfdt.i_shipped"
 
+    # The sed patches above leave the source tree dirty, which would make
+    # U-Boot append "-dirty" to its version string. scripts/setlocalversion
+    # uses the contents of .scmversion verbatim when it exists, so pin the
+    # clean release version ("2026.04" instead of "2026.04-dirty").
+    : > "$UBOOT_DIR/.scmversion"
+
     echo "    -> Building U-Boot..."
     rm -rf "$UBOOT_BUILD_DIR"
     make -C "$UBOOT_DIR" O="$UBOOT_BUILD_DIR" nanopi-r2c-rk3328_defconfig >/dev/null

@@ -73,8 +73,10 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
   `IMAGE_SSH_PASSWORD_AUTH=no` to ship a key-only image
   (`PasswordAuthentication no`, `PermitRootLogin prohibit-password`) and place
   your public key in `/root/.ssh/authorized_keys` (mode 0600) as usual.
-- Timezone defaults to `Asia/Shanghai` and the locale to `en_US.UTF-8`; both
-  are build-time settings (`IMAGE_TIMEZONE`, `IMAGE_LOCALE`).
+- Timezone defaults to `Asia/Shanghai` and the locale to `en_US.UTF-8`
+  (`zh_CN.UTF-8` is generated as well, so `localectl set-locale zh_CN.UTF-8`
+  works without regenerating anything). Both are build-time settings
+  (`IMAGE_TIMEZONE`, `IMAGE_LOCALE`).
 - The exact build is recorded in `/etc/nanopi-r2c-image-release` (kernel,
   variant, rootfs MD5, build time, source commit) and summarised in `/etc/motd`.
 
@@ -157,10 +159,16 @@ exposing the share beyond a trusted LAN.
   (`pacman -Syu`).
 - `vim` is the default editor (`EDITOR`/`VISUAL`, and sudo's `editor` default);
   `nano` is not installed. `vi` maps to vim via `ex-vi-compat`.
-- Unused packages (`netctl`, `dhcpcd`, `net-tools`, `cloud-utils`), docs, man
-  pages, unused locales, `Image.gz` and non-Rockchip DTBs are removed to keep
-  the image small. `iptables` stays because `iproute2` links `libxtables`;
-  `nftables` is the firewall tool.
+- `man-db` is installed with a pre-built index (`mandb`), so `man <topic>`
+  works offline. Package documentation, man pages and locales (`en_US.UTF-8`,
+  `zh_CN.UTF-8`) ship as packaged; the pacman download cache is cleared and the
+  package files themselves are left intact, which keeps `pacman -Qkk` clean.
+- The persistent journal is capped at 50 MiB
+  (`/etc/systemd/journald.conf.d/10-nanopi-r2c-size.conf`); journald would
+  otherwise use 10% of the root filesystem, which is a lot of SD-card wear.
+- Unused packages (`netctl`, `dhcpcd`, `net-tools`, `cloud-utils`) are removed.
+  `iptables` stays because `iproute2` links `libxtables`; `nftables` is the
+  firewall tool.
 - Fan control follows a 51–75 °C PWM curve on the controller the device tree
   enables (PWM2 on the R2C); the `pwmchip` index is resolved at runtime. It is
   a small shell daemon (`/usr/local/bin/fan-monitor`) started by

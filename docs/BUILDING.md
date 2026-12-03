@@ -139,7 +139,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 | `R2C_KERNEL_PKGVER` | latest | pin the minimal kernel version; must be >= 7.3.3-3 for the automounter filesystems |
 | `IMAGE_SIZE` | `1900M` | raw image size |
 | `IMAGE_TIMEZONE` | `Asia/Shanghai` | image timezone |
-| `IMAGE_LOCALE` | `en_US.UTF-8` | image locale (`zh_CN`/`zh_TW` are also generated) |
+| `IMAGE_LOCALE` | `en_US.UTF-8` | image locale (`zh_CN` is also generated) |
 | `IMAGE_SSH_PASSWORD_AUTH` | `yes` | password SSH for root and alarm; `no` builds a key-only image |
 | `ROOTFS_HOSTNAME` | `nanopi-r2c` | `/etc/hostname` |
 | `BUILD_ROOT` | repository dir | generated data root |
@@ -164,7 +164,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
    vendored PKGBUILD (ksmbd service left disabled), the generic USB automounter
    installed (`ntfs-3g`/`ntfsprogs`, ksmbd ordering drop-in), zsh for `alarm`
    and `root` with syntax highlighting/autosuggestions, user/editor defaults,
-   package pruning and stripping.
+   package pruning.
 5. Stock kernel gets a Motorcomm PHY check; the minimal variant replaces the
    kernel from the signed pacman repo.
 6. `/boot/boot.scr` generated, initramfs boot path verified (modules added and
@@ -183,6 +183,7 @@ sudo ./build-image.sh --shrink-only output/IMAGE.img
 | `minimal kernel is missing USB-media filesystem modules` | The available/pinned `linux-nanopi-r2c-minimal` predates 7.3.3-3; wait for the kernel repo release or set `R2C_KERNEL_PKGVER=7.3.3-3` |
 | `exceeds GitHub's 2147483648-byte asset limit` | Lower `IMAGE_SIZE` or reduce content; the compressed `.img.xz` must stay below 2 GiB |
 | `failed to prepare transaction` during pruning | A package that is kept started depending on one being removed; drop it from the prune list in `scripts/tuning.sh` |
+| `pacman -Qkk` reports `/etc/resolv.conf (File type mismatch)` | Expected: the image links `/etc/resolv.conf` to the systemd-resolved stub, while the `filesystem` package ships a regular file. This single warning does not indicate corruption; every other file should be clean. |
 | Release exists but a variant is missing | The minimal build is allowed to fail; the stock image still publishes and the workflow logs a warning |
 
 ## Release checklist

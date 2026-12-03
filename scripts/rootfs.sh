@@ -207,18 +207,27 @@ configure_timezone_and_locale() {
         exit 1
     fi
 
+    case "$IMAGE_LOCALE" in
+        en_US.UTF-8 | zh_CN.UTF-8) ;;
+        *)
+            echo "Error: unsupported IMAGE_LOCALE: $IMAGE_LOCALE (supported: en_US.UTF-8, zh_CN.UTF-8)" >&2
+            exit 1
+            ;;
+    esac
+
     ln -sf "/usr/share/zoneinfo/$IMAGE_TIMEZONE" mnt/etc/localtime
     echo "$IMAGE_TIMEZONE" > mnt/etc/timezone
 
-    # Enable the configured locale plus Simplified/Traditional Chinese, so a
-    # user can switch with localectl without regenerating the image.
+    # Enable the configured locale plus Simplified Chinese, so a user can
+    # switch with localectl without regenerating the image. Traditional
+    # Chinese is intentionally not generated: this is a mainland appliance
+    # image and each extra locale enlarges locale-archive.
     if [ -f mnt/etc/locale.gen ]; then
         local loc
-        for loc in "$IMAGE_LOCALE" zh_CN.UTF-8 zh_TW.UTF-8; do
+        for loc in "$IMAGE_LOCALE" zh_CN.UTF-8; do
             case "$loc" in
                 en_US.UTF-8) sed -i 's/^#\s*en_US\.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
                 zh_CN.UTF-8) sed -i 's/^#\s*zh_CN\.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
-                zh_TW.UTF-8) sed -i 's/^#\s*zh_TW\.UTF-8 UTF-8/zh_TW.UTF-8 UTF-8/' mnt/etc/locale.gen ;;
             esac
         done
     fi
@@ -335,6 +344,11 @@ Driver=rk_gmac-dwmac
 [Network]
 DHCP=yes
 IPv6AcceptRA=yes
+
+[DHCP]
+# Keep /etc/hostname authoritative; networkd otherwise tries to apply the
+# DHCP-supplied hostname and logs "Could not set hostname: Access denied".
+UseHostname=no
 EOF
 
     cat > mnt/etc/systemd/network/20-lan.network <<'EOF'
@@ -345,6 +359,9 @@ Driver=r8152
 [Network]
 DHCP=yes
 IPv6AcceptRA=yes
+
+[DHCP]
+UseHostname=no
 EOF
 
     # The R2C is often used with only one port plugged in. The stock
@@ -398,6 +415,23 @@ EOF
     echo "       zram configured (lz4, ram/2, swap-priority=100, swappiness=100)"
 }
 
+configure_journald_limits() {
+    echo "    → Capping the journal at 50 MiB..."
+
+    # journald defaults to 10% of the root filesystem (~720 MiB here) and
+    # SystemKeepFree=15%. On an SD-card appliance that is far more write
+    # traffic than the logs are worth, so cap the journal explicitly.
+    install -d -m 0755 mnt/etc/systemd/journald.conf.d
+    cat > mnt/etc/systemd/journald.conf.d/10-nanopi-r2c-size.conf <<'EOF'
+# Bound journal size (default is 10% of the root filesystem) to limit SD
+# card writes. File size is kept small so the journal rotates evenly.
+[Journal]
+SystemMaxUse=50M
+SystemMaxFileSize=16M
+RuntimeMaxUse=32M
+EOF
+}
+
 extract_and_configure() {
     local tarball="$ROOTFS_CACHE/${ARCH_IMAGE}.tar.gz"
     local boot_cmd="$TEMPLATES_DIR/boot.cmd"
@@ -431,7 +465,6 @@ extract_and_configure() {
     fi
 
     setup_chroot_build_opts
-    prepare_mkinitcpio_chroot
     run_arch_chroot pacman-key --init
     run_arch_chroot pacman-key --populate archlinuxarm
 
@@ -447,13 +480,11 @@ extract_and_configure() {
     install_network_config
 
     configure_kernel_variant
-    prepare_mkinitcpio_chroot
 
     if [ "$KERNEL_VARIANT" = "minimal" ]; then
         run_chroot_mkinitcpio
     fi
     install_fan_control
-    prepare_mkinitcpio_chroot
 
     # 安装并配置 zram，确保在 slim 清理之前完成
     configure_zram
@@ -464,6 +495,7 @@ extract_and_configure() {
     configure_zsh
     configure_default_editor
     configure_sshd_hardening
+    configure_journald_limits
     configure_image_identity
     prune_packages
 

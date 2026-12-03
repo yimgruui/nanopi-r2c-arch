@@ -167,19 +167,6 @@ enable_chroot_pacman_hooks() {
     ' 2>/dev/null || true
 }
 
-prepare_mkinitcpio_chroot() {
-    local preset
-
-    for preset in mnt/etc/mkinitcpio.d/*.preset; do
-        [ -f "$preset" ] || continue
-
-        if ! grep -q 'nanopi-r2c: no fallback' "$preset" 2>/dev/null; then
-            sed -i "s/^PRESETS=.*/PRESETS=('default')  # nanopi-r2c: no fallback (autodetect breaks in cross-chroot)/" \
-                "$preset"
-        fi
-    done
-}
-
 get_chroot_latest_kver() {
     ls mnt/usr/lib/modules 2>/dev/null | sort -V | tail -1
 }
