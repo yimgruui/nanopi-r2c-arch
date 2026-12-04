@@ -89,8 +89,9 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
 
 ### Network
 
-- `systemd-networkd` + `systemd-resolved`, DHCP on **both** ports, matched by
-  driver: `rk_gmac-dwmac` (WAN) and `r8152` (LAN).
+- `systemd-networkd` + `systemd-resolved`, DHCP on **both** ports: WAN is
+  matched by its devicetree path (`platform-ff540000.ethernet`, because udev
+  exposes the stmmac driver as `st_gmac`), LAN by the `r8152` driver.
 - zram swap: lz4, half of RAM, `vm.swappiness=100` (`zram-generator`).
 - GPIO LEDs: `nanopi-r2s:green:lan` / `:wan` mapped to the detected interfaces.
 - No NAT, firewall, PPPoE or DNS-forwarding configuration is shipped: this is

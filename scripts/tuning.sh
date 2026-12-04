@@ -351,6 +351,30 @@ verify_appliance_stack() {
         failures=1
     fi
 
+    if grep -qx 'z /var/log/journal 2755 root root' \
+        mnt/etc/tmpfiles.d/zz-nanopi-r2c-journal.conf 2>/dev/null; then
+        echo "       journal dir: OK (root:root, pacman -Qkk clean)"
+    else
+        echo "       journal dir: FAIL (tmpfiles ownership override missing)" >&2
+        failures=1
+    fi
+
+    if [ ! -e mnt/etc/systemd/network/en.network ] &&
+        [ ! -e mnt/etc/systemd/network/eth.network ]; then
+        echo "       networkd base files: OK (generic en*/eth* removed)"
+    else
+        echo "       networkd base files: FAIL (rootfs en/eth files still present)" >&2
+        failures=1
+    fi
+
+    if grep -qx 'Path=platform-ff540000.ethernet' \
+        mnt/etc/systemd/network/10-wan.network 2>/dev/null; then
+        echo "       wan match: OK (devicetree path)"
+    else
+        echo "       wan match: FAIL (10-wan.network does not match by DT path)" >&2
+        failures=1
+    fi
+
     if grep -q '^zh_TW\.UTF-8' mnt/etc/locale.gen 2>/dev/null; then
         echo "       locale: FAIL (zh_TW.UTF-8 still enabled)" >&2
         failures=1

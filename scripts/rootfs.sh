@@ -338,12 +338,18 @@ install_network_config() {
 
     cat > mnt/etc/systemd/network/10-wan.network <<'EOF'
 # WAN: RK3328 GMAC with the Motorcomm YT8521S PHY (NanoPi R2C).
+# Match the devicetree path rather than Driver=: udev exposes the stmmac
+# driver as "st_gmac", so Driver=rk_gmac-dwmac never matched and the generic
+# rootfs en.network file silently took over.
 [Match]
-Driver=rk_gmac-dwmac
+Path=platform-ff540000.ethernet
 
 [Network]
 DHCP=yes
 IPv6AcceptRA=yes
+# Keep the ALARM rootfs default: avoid DNSSEC validation failures on local
+# resolvers that do not support it.
+DNSSEC=no
 
 [DHCP]
 # Keep /etc/hostname authoritative; networkd otherwise tries to apply the
@@ -359,10 +365,16 @@ Driver=r8152
 [Network]
 DHCP=yes
 IPv6AcceptRA=yes
+DNSSEC=no
 
 [DHCP]
 UseHostname=no
 EOF
+
+    # The ALARM rootfs ships generic en.network/eth.network files. end0 also
+    # carries the enx* alternative name, so Name=en* would match it and shadow
+    # the files above; drop the unowned files (pacman -Qkk is unaffected).
+    rm -f mnt/etc/systemd/network/en.network mnt/etc/systemd/network/eth.network
 
     # The R2C is often used with only one port plugged in. The stock
     # wait-online unit requires every managed link to be online, so an idle
@@ -429,6 +441,18 @@ configure_journald_limits() {
 SystemMaxUse=50M
 SystemMaxFileSize=16M
 RuntimeMaxUse=32M
+EOF
+
+    # /usr/lib/tmpfiles.d/systemd.conf gives the journal directory to the
+    # systemd-journal group after boot, but pacman's package metadata expects
+    # root:root, so `pacman -Qkk` reports a GID mismatch. A later-sorting
+    # tmpfiles line (processed after systemd.conf) keeps the directory owned by
+    # root; journald runs as root and the adm/wheel ACLs are untouched.
+    install -d -m 0755 mnt/etc/tmpfiles.d
+    cat > mnt/etc/tmpfiles.d/zz-nanopi-r2c-journal.conf <<'EOF'
+# Keep /var/log/journal owned by root:root to match the systemd package
+# metadata and keep `pacman -Qkk` clean.
+z /var/log/journal 2755 root root
 EOF
 }
 
