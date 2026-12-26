@@ -83,7 +83,9 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
   works without regenerating anything). Both are build-time settings
   (`IMAGE_TIMEZONE`, `IMAGE_LOCALE`).
 - The exact build is recorded in `/etc/nanopi-r2c-image-release` (kernel,
-  variant, rootfs MD5, build time, source commit) and summarised in `/etc/motd`.
+  variant, rootfs MD5, build time, source commit, SSH password policy).
+  `/etc/motd` carries only the image identity line; live status and onboarding
+  are printed by the login summary described under “Shell”.
 
 ## What the image configures
 
@@ -133,6 +135,18 @@ Replace `/dev/sdX` with the SD card device from `lsblk`.
 - Prompts use ANSI colors only (green for `alarm`, red for `root`); no extra
   fonts or powerline glyphs are needed.
 - Config lives in `/home/alarm/.zshrc` and `/root/.zshrc`.
+- Every interactive login prints a compact summary from
+  `/etc/profile.d/99-nanopi-r2c-login.sh`: the running kernel (a warning when
+  it differs from the kernel the image was built with), uptime, load, root
+  filesystem usage, LAN/WAN addresses, CPU temperature, and a one-time
+  first-login checklist. A `Security` line appears while the `root` or `alarm`
+  password still matches the image's build-time hash.
+- The hash comparison runs as root in `nanopi-r2c-password-check.service`,
+  re-run by a path unit when `/etc/shadow` changes, and publishes only account
+  names to `/run/nanopi-r2c/default-passwords`; the login script never reads
+  `/etc/shadow`. No extra daemon or package is required. The summary stays
+  silent for `ssh host command`, `scp`, `sftp`, redirected output and
+  `TERM=dumb`; `NO_COLOR` disables ANSI styling.
 
 ### SMB (installed, not enabled)
 
@@ -238,6 +252,10 @@ The builder refuses to produce an image when something boot-critical is wrong:
   nls_cp936, nls_cp950). `ksmbd.mountd` exists while
   `ksmbd.service` stays disabled, `alarm` is in `wheel`, vim is the default
   editor and nano is gone.
+- The login summary and default-password check are installed and
+  syntax-checked, `/etc/motd` and `/etc/nanopi-r2c-image-release` agree on the
+  SSH password policy, and the build-time password hashes are stored mode
+  `0600`.
 - The assembled image has a valid MBR, a byte-identical U-Boot payload,
   `/boot/boot.scr` and `rk3328-nanopi-r2c.dtb`.
 - The generated `SHA256SUMS` verifies from a clean working directory and every

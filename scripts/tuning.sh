@@ -426,10 +426,42 @@ verify_appliance_stack() {
         failures=1
     fi
 
-    if [ -f mnt/etc/nanopi-r2c-image-release ] && grep -q '^kernel_variant=' mnt/etc/nanopi-r2c-image-release; then
-        echo "       image identity: OK (/etc/nanopi-r2c-image-release)"
+    if [ -f mnt/etc/nanopi-r2c-image-release ] &&
+        grep -q '^kernel_variant=' mnt/etc/nanopi-r2c-image-release &&
+        grep -qx "ssh_password_auth=${IMAGE_SSH_PASSWORD_AUTH}" mnt/etc/nanopi-r2c-image-release &&
+        grep -q '^NanoPi R2C' mnt/etc/motd &&
+        grep -q 'image ' mnt/etc/motd &&
+        ! grep -q 'Default accounts' mnt/etc/motd; then
+        echo "       image identity: OK (release stamp + compact /etc/motd)"
     else
-        echo "       image identity: FAIL (release stamp missing)" >&2
+        echo "       image identity: FAIL (release stamp, password-auth field or compact motd missing)" >&2
+        failures=1
+    fi
+
+    if [ -f mnt/etc/profile.d/99-nanopi-r2c-login.sh ] &&
+        [ "$(stat -c '%a' mnt/etc/nanopi-r2c/default-password-hashes 2>/dev/null)" = "600" ] &&
+        grep -q '^root ' mnt/etc/nanopi-r2c/default-password-hashes &&
+        grep -q "^${APPLIANCE_USER} " mnt/etc/nanopi-r2c/default-password-hashes &&
+        ! grep -q '/etc/shadow' mnt/etc/profile.d/99-nanopi-r2c-login.sh &&
+        run_arch_chroot sh -n /etc/profile.d/99-nanopi-r2c-login.sh &&
+        run_arch_chroot bash -n /etc/profile.d/99-nanopi-r2c-login.sh &&
+        run_arch_chroot zsh -n /etc/profile.d/99-nanopi-r2c-login.sh; then
+        echo "       login summary: OK (profile.d, sh/bash/zsh syntax, root-only hashes)"
+    else
+        echo "       login summary: FAIL (script, hash state, syntax or permission problem)" >&2
+        failures=1
+    fi
+
+    if [ -x mnt/usr/libexec/nanopi-r2c/check-default-passwords ] &&
+        run_arch_chroot sh -n /usr/libexec/nanopi-r2c/check-default-passwords &&
+        [ -f mnt/etc/systemd/system/nanopi-r2c-password-check.service ] &&
+        [ -f mnt/etc/systemd/system/nanopi-r2c-password-check.path ] &&
+        grep -qx 'PathChanged=/etc/shadow' mnt/etc/systemd/system/nanopi-r2c-password-check.path &&
+        [ -L mnt/etc/systemd/system/multi-user.target.wants/nanopi-r2c-password-check.service ] &&
+        [ -L mnt/etc/systemd/system/multi-user.target.wants/nanopi-r2c-password-check.path ]; then
+        echo "       default-password check: OK (helper + service + path unit)"
+    else
+        echo "       default-password check: FAIL (helper, unit, path watch or enablement missing)" >&2
         failures=1
     fi
 

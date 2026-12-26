@@ -290,7 +290,7 @@ configure_sshd_hardening() {
 }
 
 configure_image_identity() {
-    local kver commit build_date password_note
+    local kver commit build_date account current_hash
 
     kver=$(get_chroot_latest_kver 2>/dev/null || true)
     commit=$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -307,28 +307,46 @@ kernel=${kver:-unknown}
 rootfs_md5=${ARCH_ROOTFS_MD5:-unknown}
 built=${build_date}
 builder=${commit}
+ssh_password_auth=${IMAGE_SSH_PASSWORD_AUTH}
 EOF
-
-    if [ "$IMAGE_SSH_PASSWORD_AUTH" = "yes" ]; then
-        password_note="SSH password authentication is ENABLED (root and alarm)."
-    else
-        password_note="SSH password authentication is disabled (key-only)."
-    fi
 
     cat > mnt/etc/motd <<EOF
 
-NanoPi R2C — Arch Linux ARM (${KERNEL_VARIANT} kernel)
-  Built ${build_date} from nanopi-r2c-arch@${commit}
-  Kernel: ${kver:-unknown}
-
-  Default accounts: root/root and alarm/alarm — run 'passwd' before exposing
-  this device to a network.
-  ${password_note}
-  USB volumes mount under /run/media/<label>.
-
-  Release notes: https://github.com/yimgruui/nanopi-r2c-arch
-
+NanoPi R2C · Arch Linux ARM · image ${build_date} @ ${commit}
 EOF
+
+    # Keep the build-time password hashes root-only.  The login summary must
+    # never read /etc/shadow; a small systemd check compares these hashes and
+    # publishes only account names in /run.
+    install -d -m 0755 mnt/etc/nanopi-r2c
+    install -m 0600 /dev/null mnt/etc/nanopi-r2c/default-password-hashes
+    for account in root "$APPLIANCE_USER"; do
+        current_hash=$(awk -F: -v user="$account" '$1 == user { print $2; exit }' mnt/etc/shadow)
+        if [ -z "$current_hash" ]; then
+            echo "Error: no shadow entry for $account; cannot record default password state" >&2
+            exit 1
+        fi
+        printf '%s %s\n' "$account" "$current_hash" >> mnt/etc/nanopi-r2c/default-password-hashes
+    done
+}
+
+install_login_summary() {
+    echo "    → Installing login summary and default-password check..."
+
+    install -D -m 0644 "$TEMPLATES_DIR/login-info.sh" \
+        mnt/etc/profile.d/99-nanopi-r2c-login.sh
+    install -D -m 0755 "$TEMPLATES_DIR/check-default-passwords" \
+        mnt/usr/libexec/nanopi-r2c/check-default-passwords
+    install -D -m 0644 "$TEMPLATES_DIR/nanopi-r2c-password-check.service" \
+        mnt/etc/systemd/system/nanopi-r2c-password-check.service
+    install -D -m 0644 "$TEMPLATES_DIR/nanopi-r2c-password-check.path" \
+        mnt/etc/systemd/system/nanopi-r2c-password-check.path
+
+    mkdir -p mnt/etc/systemd/system/multi-user.target.wants
+    ln -sf /etc/systemd/system/nanopi-r2c-password-check.service \
+        mnt/etc/systemd/system/multi-user.target.wants/nanopi-r2c-password-check.service
+    ln -sf /etc/systemd/system/nanopi-r2c-password-check.path \
+        mnt/etc/systemd/system/multi-user.target.wants/nanopi-r2c-password-check.path
 }
 
 install_network_config() {
@@ -521,6 +539,7 @@ extract_and_configure() {
     configure_sshd_hardening
     configure_journald_limits
     configure_image_identity
+    install_login_summary
     prune_packages
 
     slim_rootfs
