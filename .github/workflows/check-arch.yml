@@ -167,7 +167,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          for workflow in check-arch.yml build-image.yml; do
+          for workflow in check-arch.yml build-image.yml lint.yml; do
             echo "::group::Pruning $workflow (keeping 3 newest runs)"
             # Keep 3 runs per branch: a busy test branch must not push the
             # default branch's history out of the retention window.
